@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VN Hook Translator</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="backdrop"></div>
+
+<nav class="rail" id="nav">
+  <div class="rail-glass"></div>
+  <div class="rail-top">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <defs>
+        <linearGradient id="logoFill" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#b9a6ff"/>
+          <stop offset=".55" stop-color="#8b74ff"/>
+          <stop offset="1" stop-color="#e87fb4"/>
+        </linearGradient>
+      </defs>
+      <path d="M7 4h18a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5h-8.6l-6.2 4.9a.7.7 0 0 1-1.2-.55V24H7a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5z" fill="url(#logoFill)"/>
+      <rect x="8" y="10" width="16" height="2.8" rx="1.4" fill="#120e1c" opacity=".85"/>
+      <rect x="8" y="15.4" width="10" height="2.8" rx="1.4" fill="#120e1c" opacity=".85"/>
+    </svg>
+    <span class="rail-brand"><b>VN Hook</b><small>Translator</small></span>
+  </div>
+  <div class="rail-list" id="navList"></div>
+  <div class="rail-foot" id="navFoot"></div>
+</nav>
+
+<header class="topbar" id="titlebar">
+  <div class="page-title">
+    <h1 id="pageTitle">Live</h1>
+    <span id="pageSub"></span>
+  </div>
+  <button class="hook-chip" id="hookChip" data-kind="idle" title="Game and hook status"><span class="dot"></span><span class="txt">Not hooked</span></button>
+  <div class="tb-fill"></div>
+  <div class="tb-status">
+    <span class="tb-queue" id="tbQueue">idle</span>
+    <span class="tb-usage" id="tbUsage"></span>
+  </div>
+  <div class="win-btns">
+    <button class="win-btn" data-win="min" title="Minimize"><svg viewBox="0 0 20 20"><path d="M5.5 10h9"/></svg></button>
+    <button class="win-btn" data-win="max" title="Maximize"><svg viewBox="0 0 20 20" class="i-max"><rect x="5.5" y="5.5" width="9" height="9" rx="2"/></svg><svg viewBox="0 0 20 20" class="i-restore"><path d="M8 5.5h4.5a2 2 0 0 1 2 2V12"/><rect x="5" y="8" width="7" height="7" rx="1.8"/></svg></button>
+    <button class="win-btn close" data-win="close" title="Close"><svg viewBox="0 0 20 20"><path d="M6 6l8 8M14 6l-8 8"/></svg></button>
+  </div>
+</header>
+
+<main class="content" id="content">
+
+  <!-- ============================================================ Live -->
+  <section class="page" data-page="live">
+    <div class="page-scroll live-layout">
+      <div class="card session">
+        <div class="session-row">
+          <div class="field grow">
+            <label>Game</label>
+            <div class="select" id="gameSelect"></div>
+          </div>
+          <button class="icon-btn" data-cmd="games.refresh" title="Look for game windows again"><span data-icon="refresh"></span></button>
+          <button class="btn primary" id="btnAttach" data-cmd="hook.attach"><span data-icon="plug"></span>Hook game</button>
+          <button class="btn" id="btnDetach" data-cmd="hook.detach"><span data-icon="unplug"></span>Unhook</button>
+        </div>
+        <div class="session-foot">
+          <span class="state" id="hookText" data-kind="idle"></span>
+          <label class="inline-switch" data-tip="Hooks the game by itself whenever it starts.">
+            <span>Auto-hook</span>
+            <span class="switch"><input type="checkbox" data-key="AutoAttach"><i></i></span>
+          </label>
+          <label class="inline-switch" data-tip="On: lines are replaced with the translation inside the game (the game waits a moment on each new line).&#10;Off: the game keeps its own text and never waits — lines are still translated in the background, saved, and shown here.">
+            <span>Change text in game</span>
+            <span class="switch"><input type="checkbox" data-key="ReplaceInGame"><i></i></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card now">
+        <div class="now-head">
+          <span class="now-label">On screen</span>
+          <span class="tag" id="currentPill" data-kind="idle" hidden></span>
+        </div>
+        <div class="now-original jp selectable" id="curOriginal"><span class="placeholder">Advance the text in the game and the line appears here.</span></div>
+        <div class="now-translation selectable" id="curTranslation"></div>
+      </div>
+
+      <div class="card live-card">
+        <div class="card-head">
+          <span class="head-ico" data-icon="liveO"></span>
+          <h2>Recent lines</h2>
+          <span class="card-sub" id="liveCount"></span>
+        </div>
+        <div class="list-head live-cols"><span>Time</span><span>Status</span><span>Original</span><span>Translation</span></div>
+        <div class="live-list" id="liveList">
+          <div class="empty" id="liveEmpty"><span data-icon="liveO"></span><b>Nothing yet</b><span>Hook the game and lines show up here as you read.</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ AI engine -->
+  <section class="page" data-page="engine">
+    <div class="page-scroll">
+      <div class="card">
+        <div class="card-head">
+          <span class="head-ico" data-icon="engineO"></span>
+          <h2>Translation engine</h2>
+        </div>
+        <div class="grid2">
+          <div class="field"><label>Translate with</label><div class="select" data-key="Engine" data-source="engines"></div></div>
+          <div class="field"><label>If it fails, use</label><div class="select" data-key="FallbackEngine" data-source="fallbacks"></div></div>
+        </div>
+        <p class="hint">e.g. Claude first, and Google or a local model when Claude's usage limit runs out or it errors.</p>
+        <div class="divider"></div>
+        <div class="field">
+          <label>Test</label>
+          <div class="row">
+            <input class="input grow jp" id="testText" value="「先輩、今日も一緒に帰りませんか？」" spellcheck="false">
+            <button class="btn" id="btnTest" data-test="0">Test</button>
+            <button class="btn" data-test="1">Test fallback</button>
+          </div>
+        </div>
+        <p class="test-result" id="testResult" data-kind="idle">Press Test to translate the sentence with the selected engine (nothing is saved).</p>
+      </div>
+
+      <div class="columns">
+        <div class="card" data-engine="0">
+          <div class="card-head">
+            <span class="head-ico" data-icon="engineO"></span>
+            <h2>Claude</h2>
+          </div>
+          <div class="field">
+            <label>Claude account</label>
+            <div class="row">
+              <button class="btn" data-cmd="login.check"><span data-icon="refresh"></span>Check login</button>
+              <button class="btn" data-cmd="login.open"><span data-icon="login"></span>Log in…</button>
+            </div>
+            <p class="state block" id="loginText" data-kind="busy">Checking…</p>
+          </div>
+          <div class="field">
+            <label>Model</label>
+            <div class="combo" data-key="Model" data-source="models"></div>
+            <p class="hint">Haiku = fastest · Sonnet = balanced · Opus / Fable = best, slower. Or type any model name.</p>
+          </div>
+          <div class="field">
+            <label>Thinking effort</label>
+            <div class="select" data-key="Effort" data-source="efforts"></div>
+            <p class="hint">“low” keeps each line quick; higher can help tricky lines but the game waits longer.</p>
+          </div>
+          <div class="field">
+            <label>Claude CLI</label>
+            <div class="row">
+              <input class="input grow" data-key="ClaudePath" placeholder="found automatically" spellcheck="false">
+              <button class="btn" data-cmd="claude.browse"><span data-icon="folder"></span>Browse…</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Plan usage</label>
+            <p class="usage-big" id="usageBig">—</p>
+          </div>
+        </div>
+
+        <div class="card" data-engine="1">
+          <div class="card-head">
+            <span class="head-ico" data-icon="bolt"></span>
+            <h2>AI model via API</h2>
+            <span class="tag">local or online</span>
+          </div>
+          <div class="field">
+            <label>Service</label>
+            <div class="select" id="presetSelect"></div>
+            <p class="hint" id="presetHelp"></p>
+          </div>
+          <div class="field">
+            <label>API address</label>
+            <input class="input" data-key="LlmUrl" spellcheck="false">
+            <p class="hint">ends in /v1 for most services</p>
+          </div>
+          <div class="field">
+            <label>API key</label>
+            <div class="row">
+              <input class="input grow secret" type="password" data-key="LlmKey" spellcheck="false">
+              <button class="icon-btn" data-reveal title="Show the keys"><span data-icon="eye"></span></button>
+            </div>
+            <p class="hint">not needed for local models · stored in data\settings.json, never in exports</p>
+          </div>
+          <div class="field">
+            <label>Model</label>
+            <div class="row">
+              <div class="combo grow" data-key="LlmModel" id="llmModel"></div>
+              <button class="btn" id="btnFetchModels"><span data-icon="refresh"></span>Fetch models</button>
+            </div>
+          </div>
+          <div class="setting">
+            <div class="setting-text"><b>Temperature</b><small>lower = more literal and consistent; 0.2–0.4 suits translation</small></div>
+            <div class="num" data-key="LlmTemperature" data-min="0" data-max="2" data-step="0.05" data-dec="2"></div>
+          </div>
+        </div>
+
+        <div class="card" data-engine="2">
+          <div class="card-head">
+            <span class="head-ico" data-icon="translatorO"></span>
+            <h2>DeepL</h2>
+          </div>
+          <div class="field">
+            <label>API key</label>
+            <div class="row">
+              <input class="input grow secret" type="password" data-key="DeepLKey" spellcheck="false">
+              <button class="icon-btn" data-reveal title="Show the keys"><span data-icon="eye"></span></button>
+            </div>
+            <p class="hint">free “DeepL API Free” key from deepl.com/pro-api (ends in :fx) — 500,000 characters/month</p>
+          </div>
+        </div>
+
+        <div class="card" data-engine="3">
+          <div class="card-head">
+            <span class="head-ico" data-icon="translatorO"></span>
+            <h2>Google Translate</h2>
+            <span class="tag" data-kind="ok">no setup</span>
+          </div>
+          <p class="hint">No key or setup needed. [markup] and line breaks are kept as they are. If it starts refusing (too many requests in a short time), use another engine for a while.</p>
+        </div>
+
+        <div class="card" data-engine="4">
+          <div class="card-head">
+            <span class="head-ico" data-icon="translatorO"></span>
+            <h2>Microsoft Translator</h2>
+          </div>
+          <div class="field">
+            <label>API key</label>
+            <div class="row">
+              <input class="input grow secret" type="password" data-key="MsKey" spellcheck="false">
+              <button class="icon-btn" data-reveal title="Show the keys"><span data-icon="eye"></span></button>
+            </div>
+            <p class="hint">Azure portal → create a “Translator” resource, pricing tier F0 (free, 2 million characters/month) → Keys</p>
+          </div>
+          <div class="field">
+            <label>Region</label>
+            <input class="input short" data-key="MsRegion" spellcheck="false">
+            <p class="hint">the resource's location, e.g. westeurope or eastus (leave empty for a “Global” resource)</p>
+          </div>
+        </div>
+
+        <div class="card guide">
+          <div class="card-head">
+            <span class="head-ico" data-icon="question"></span>
+            <h2>Which one should I use?</h2>
+          </div>
+          <ul class="guide-list">
+            <li><b>Claude</b> — best quality, follows your game notes and the story. Uses your Claude plan's usage limits.</li>
+            <li><b>Local AI model</b> (Ollama / LM Studio / llama.cpp) — free and unlimited, runs on your own GPU, works offline. Quality depends on the model and your graphics card: ~8 GB VRAM → a 7–8B model, 12–16 GB → 12–14B, 24 GB → 27–32B. Bigger = better but slower.</li>
+            <li><b>Online AI with a free key</b> (Gemini, Groq, OpenRouter) — good quality and context-aware, but free tiers limit requests per minute/day.</li>
+            <li><b>DeepL</b> (free key, 500,000 characters a month) — the best of the classic machine translators; quick, no story understanding.</li>
+            <li><b>Google</b> (no setup) / <b>Microsoft</b> (free Azure key, 2 million characters a month) — instant, but literal: they don't know who is speaking and ignore your game notes. Best as the fallback.</li>
+          </ul>
+          <p class="hint">AI models get your game notes and the previous lines as context; DeepL gets the previous lines; Google and Microsoft only the line.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ Translator -->
+  <section class="page" data-page="translator">
+    <div class="page-scroll translator-layout">
+      <div class="card">
+        <div class="card-head">
+          <span class="head-ico" data-icon="translatorO"></span>
+          <h2>Translation</h2>
+        </div>
+        <div class="field">
+          <label>Translate into</label>
+          <input class="input" data-key="TargetLanguage" spellcheck="false">
+        </div>
+        <div class="settings">
+          <div class="setting">
+            <div class="setting-text"><b id="useAiLabel">Translate new lines with AI</b><small>untick to only use lines already in the translation file</small></div>
+            <label class="switch"><input type="checkbox" data-key="UseClaude"><i></i></label>
+          </div>
+          <div class="setting">
+            <div class="setting-text"><b>Context lines</b><small>previous lines (with their translations) sent along with each new line</small></div>
+            <div class="num" data-key="ContextLines" data-min="0" data-max="50" data-step="1"></div>
+          </div>
+          <div class="setting">
+            <div class="setting-text"><b>Parallel requests</b><small>how many lines can be translated at the same time</small></div>
+            <div class="num" data-key="MaxParallel" data-min="1" data-max="6" data-step="1"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card notes-card">
+        <div class="card-head">
+          <span class="head-ico" data-icon="edit"></span>
+          <h2>Game notes</h2>
+          <span class="tag" id="notesFor" data-kind="idle">no game selected</span>
+        </div>
+        <textarea class="input notes selectable" id="notes" spellcheck="false" placeholder="Character names with readings and genders, who calls whom what, honorific preferences, tone, glossary terms…"></textarea>
+        <p class="hint">Sent with every line. Saved with this game's translation file and included when you export it.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ In-game text -->
+  <section class="page" data-page="ingame">
+    <div class="page-scroll">
+      <div class="columns">
+        <div class="card">
+          <div class="card-head">
+            <span class="head-ico" data-icon="ingameO"></span>
+            <h2>Text in the game</h2>
+          </div>
+          <div class="settings">
+            <div class="setting" data-tip="On: lines are replaced with the translation inside the game (the game waits a moment on each new line).&#10;Off: the game keeps its own text and never waits — lines are still translated in the background, saved, and shown on the Live page.">
+              <div class="setting-text"><b>Change text in game</b><small>off = the game keeps its own text and never waits</small></div>
+              <label class="switch"><input type="checkbox" data-key="ReplaceInGame"><i></i></label>
+            </div>
+            <div class="setting">
+              <div class="setting-text"><b>Show in game</b></div>
+              <div class="select" data-key="DisplayMode" data-source="displayModes"></div>
+            </div>
+            <div class="setting">
+              <div class="setting-text"><b>Wait for translation</b><small>seconds the game waits for a new line before it shows the original (the line is still translated and saved)</small></div>
+              <div class="num" data-key="EmbedWaitSec" data-min="0.5" data-max="30" data-step="0.5" data-dec="1" data-unit="s"></div>
+            </div>
+            <div class="setting">
+              <div class="setting-text"><b>Wrap every</b><small>characters, so English words don't get split across lines (0 = let the game wrap)</small></div>
+              <div class="num" data-key="WrapChars" data-min="0" data-max="200" data-step="1"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="head-ico" data-icon="font"></span>
+            <h2>Font and skipping</h2>
+          </div>
+          <div class="field">
+            <label>Game font</label>
+            <div class="row">
+              <input class="input grow" data-key="GameFont" data-commit="change" placeholder="the game's own font" spellcheck="false">
+              <button class="btn" data-cmd="font.pick"><span data-icon="font"></span>Pick…</button>
+            </div>
+          </div>
+          <div class="settings">
+            <div class="setting">
+              <div class="setting-text"><b>Scale text size</b><small>make the game's text bigger or smaller</small></div>
+              <div class="num" data-key="FontScale" data-min="0.5" data-max="2" data-step="0.05" data-dec="2" data-unit="×"></div>
+              <label class="switch"><input type="checkbox" data-key="ScaleFont"><i></i></label>
+            </div>
+            <div class="setting" data-tip="Holding Ctrl makes the game skip through text.&#10;&#10;Keep this ON. If you turn it off, every line you skip is sent to the AI, which overloads it (and burns through your usage limit) and may make the game or this app freeze or crash.">
+              <div class="setting-text"><b>Stop translating while Ctrl is held</b><small>Ctrl skips text in most games — skipped new lines stay in Japanese, already-translated ones still show</small></div>
+              <label class="switch"><input type="checkbox" data-key="PauseWhileCtrl"><i></i></label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="hint page-hint">Changes apply to the running game immediately. Lines that are already in the translation file appear instantly; new lines appear once they're translated.</p>
+    </div>
+  </section>
+
+  <!-- ============================================================ Translations -->
+  <section class="page" data-page="translations">
+    <div class="page-fill">
+      <div class="toolbar">
+        <div class="search">
+          <span data-icon="search"></span>
+          <input class="input" id="rowSearch" placeholder="Search the original or the translation…" spellcheck="false">
+        </div>
+        <button class="btn" data-cmd="json.import"><span data-icon="import"></span>Import</button>
+        <button class="btn" data-cmd="json.export"><span data-icon="export"></span>Export</button>
+        <span class="tb-sep"></span>
+        <button class="btn" id="btnRetranslate" disabled><span data-icon="retranslate"></span>Retranslate</button>
+        <button class="btn danger" id="btnDelete" disabled><span data-icon="trash"></span>Delete</button>
+        <button class="icon-btn" data-cmd="folder.open" title="Open the translations folder"><span data-icon="folder"></span></button>
+      </div>
+      <div class="card table-card">
+        <div class="list-head rows-cols"><span>#</span><span>Original</span><span>Translation <em>double-click to edit</em></span><span>By</span></div>
+        <div class="vlist" id="rowList" tabindex="0">
+          <div class="vlist-space" id="rowSpace"></div>
+          <div class="empty" id="rowEmpty" hidden><span data-icon="translationsO"></span><b>No lines</b><span id="rowEmptyText"></span></div>
+        </div>
+      </div>
+      <div class="table-foot">
+        <span id="rowInfo"></span>
+        <span class="selection" id="rowSel"></span>
+        <span class="path" id="rowFile"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ Text hooks -->
+  <section class="page" data-page="hooks">
+    <div class="page-fill">
+      <p class="lead">Tick the thread that carries the dialogue (advance the text in the game so threads appear). Threads that can be replaced in the game are translated there; the others are only translated on the Live page. Your choice is remembered and included in exports.</p>
+      <div class="card table-card">
+        <div class="list-head hook-cols"><span></span><span>Thread</span><span>In-game</span><span>Lines</span><span>Last text</span><span>Hook code</span></div>
+        <div class="hook-list" id="hookList">
+          <div class="empty" id="hookEmpty"><span data-icon="hooksO"></span><b>No text threads yet</b><span>Hook the game, then advance the text once.</span></div>
+        </div>
+      </div>
+      <div class="card code-card">
+        <div class="field">
+          <label>Custom hook code</label>
+          <div class="row">
+            <input class="input grow mono" id="hookCode" placeholder="e.g. HS4@0:module.exe" spellcheck="false">
+            <button class="btn" id="btnInsertHook"><span data-icon="plus"></span>Insert</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ Automation -->
+  <section class="page" data-page="automation">
+    <div class="page-scroll">
+      <div class="card auto-card">
+        <div class="auto-main">
+          <span class="auto-ico" id="autoIco" data-kind="idle" data-icon="automationO"></span>
+          <div class="auto-text">
+            <h2 id="autoStatus">Not running</h2>
+            <p id="autoSummary">Plays the game by itself and makes sure every line gets translated.</p>
+          </div>
+        </div>
+        <div class="auto-btns">
+          <button class="btn primary" id="btnAutoStart" data-cmd="auto.start"><span data-icon="play"></span>Start</button>
+          <button class="btn" id="btnAutoPause" data-cmd="auto.pause" disabled><span data-icon="pause"></span><span class="lbl">Pause</span></button>
+          <button class="btn danger" id="btnAutoStop" data-cmd="auto.stop" disabled><span data-icon="stop"></span><span class="lbl">Stop and save</span></button>
+        </div>
+      </div>
+
+      <div class="columns">
+        <div class="card">
+          <div class="card-head">
+            <span class="head-ico" data-icon="automationO"></span>
+            <h2>Mode</h2>
+          </div>
+          <div class="field">
+            <label>How it runs</label>
+            <div class="select" id="autoMode" data-key="AutoMode" data-source="autoModes" data-tip="Translate in the game: every line is replaced in the game, so the game pauses on each new line until it's translated.&#10;&#10;Read-only: the game keeps its own text and never waits; lines are translated in the background, several at once.&#10;&#10;Collect first: blitz through the game recording every line (nothing is translated yet — the Live and Translations pages fill up as it goes), then translate everything at the end in big batches, several batches at once.&#10;&#10;Read silently: no clicking — you play the game yourself and every line you read is quietly recorded (no lag, the game shows its own text). Press “Pause &amp; translate” whenever you like to translate everything read so far (it keeps recording meanwhile); Stop translates the rest."></div>
+            <p class="hint">collect = no lag and far fewer requests; translations come in once the run ends</p>
+          </div>
+          <div class="settings">
+            <div class="setting">
+              <div class="setting-text"><b>Collect pace</b><small>collect mode: pause between clicks</small></div>
+              <div class="num" data-key="AutoCollectDelaySec" data-min="0.03" data-max="5" data-step="0.05" data-dec="2" data-unit="s"></div>
+            </div>
+            <div class="setting">
+              <div class="setting-text"><b>Lines per request</b><small>collect mode: batch size for the translation at the end</small></div>
+              <div class="num" data-key="AutoBatchSize" data-min="5" data-max="100" data-step="5"></div>
+            </div>
+            <div class="setting">
+              <div class="setting-text"><b>Collected lines</b><small id="untranslated">none waiting</small></div>
+              <button class="btn" id="btnCollected" data-cmd="auto.collected"><span data-icon="translatorO"></span>Translate them</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="head-ico" data-icon="game"></span>
+            <h2>Game</h2>
+          </div>
+          <div class="settings">
+            <div class="setting">
+              <div class="setting-text"><b>Mute program</b><small>silences the game in the Windows volume mixer</small></div>
+              <label class="switch"><input type="checkbox" id="autoMute"><i></i></label>
+            </div>
+            <div class="setting">
+              <div class="setting-text"><b>Hide program</b><small>darkens the game window and hides lines in this app, so you don't spoil yourself</small></div>
+              <label class="switch"><input type="checkbox" id="autoHide"><i></i></label>
+            </div>
+            <div class="setting stack">
+              <div class="setting-text"><b>Dimness</b><small>how dark the hidden game is: 0 = not darkened, 1 = completely black</small></div>
+              <div class="slider" data-key="HideDimness" data-min="0" data-max="1" data-step="0.01"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="head-ico" data-icon="clock"></span>
+            <h2>Pacing</h2>
+          </div>
+          <div class="settings">
+            <div class="setting">
+              <div class="setting-text"><b>Pause per line</b><small>wait after a line is translated before clicking on</small></div>
+              <div class="num" data-key="AutoDelaySec" data-min="0.05" data-max="10" data-step="0.05" data-dec="2" data-unit="s"></div>
+            </div>
+            <div class="setting">
+              <div class="setting-text"><b>Finish after</b><small>seconds without new text (e.g. back at the title screen)</small></div>
+              <div class="num" data-key="AutoEndAfterSec" data-min="30" data-max="3600" data-step="30" data-unit="s"></div>
+            </div>
+            <div class="setting">
+              <div class="setting-text"><b>At choices pick</b><small>one run follows one route — run again with another pick for other routes</small></div>
+              <div class="select" data-key="AutoChoice" data-source="choices"></div>
+            </div>
+            <div class="setting">
+              <div class="setting-text"><b>Wait out usage limits</b><small>if the AI's usage limit runs out, wait for it to reset and carry on</small></div>
+              <label class="switch"><input type="checkbox" data-key="AutoWaitForLimit"><i></i></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="head-ico" data-icon="export"></span>
+            <h2>Save</h2>
+          </div>
+          <div class="field">
+            <label>Save JSON to</label>
+            <div class="row">
+              <input class="input grow" data-key="AutoSavePath" placeholder="exports\&lt;game&gt; - &lt;language&gt;.json" spellcheck="false">
+              <button class="btn" data-cmd="auto.browse"><span data-icon="folder"></span>Browse…</button>
+            </div>
+            <p class="hint">written every 25 new lines and when the run ends</p>
+          </div>
+          <div class="divider"></div>
+          <p class="hint">How it works: open the game at a line of dialogue (start a new game or load a save), make sure the game is hooked, then press Start. It waits until each line is translated, clicks to the next one, picks an option when a choice blocks the way, and stops at the end. Clicks go straight to the game window, so you can keep using your PC — just don't close or minimize the game.</p>
+          <p class="hint">Tip: set the game's text speed to the fastest setting in its config; the run gets quicker.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ Log -->
+  <section class="page" data-page="log">
+    <div class="page-fill">
+      <div class="card log-card">
+        <div class="card-head">
+          <span class="head-ico" data-icon="logO"></span>
+          <h2>Activity</h2>
+          <span class="head-fill"></span>
+          <button class="btn small" id="btnCopyLog"><span data-icon="copy"></span>Copy</button>
+          <button class="btn small" data-cmd="log.clear"><span data-icon="broom"></span>Clear</button>
+        </div>
+        <div class="log selectable" id="log"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="resize-edges" id="resizeEdges">
+  <div data-edge="t"></div><div data-edge="b"></div><div data-edge="l"></div><div data-edge="r"></div>
+  <div data-edge="tl"></div><div data-edge="tr"></div><div data-edge="bl"></div><div data-edge="br"></div>
+</div>
+<div class="layer" id="menuLayer"></div>
+<div class="toasts" id="toasts"></div>
+<div class="modal" id="modal" hidden></div>
+<div class="tooltip" id="tooltip"></div>
+
+<script src="icons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

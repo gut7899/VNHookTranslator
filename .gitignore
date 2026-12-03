@@ -1,0 +1,6 @@
+dist/
+release/
+data/
+exports/
+.vs/
+*.user
