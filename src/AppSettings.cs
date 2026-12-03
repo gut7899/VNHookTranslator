@@ -44,6 +44,20 @@ namespace VNHook
         public bool PauseWhileCtrl = true;
         public bool ReplaceInGame = true;
 
+        // Overlay (DisplayMode 4): the translation is drawn in a click-through box over the game window
+        public int OverlayPosition = 0;       // 0 bottom, 1 middle, 2 top
+        public double OverlayOffset = 6;      // % of the game's height from that edge
+        public double OverlayWidth = 80;      // % of the game's width
+        public double OverlayFontSize = 26;   // px at a 720-pixel-high game window; scales with the window
+        public string OverlayFont = "";
+        public int OverlayColor = 0;          // index into TextOverlay.Colors
+        public double OverlayBgOpacity = 0.6;
+        public bool OverlayShowOriginal = false;
+        public bool OverlayOutline = true;
+
+        /// <summary>Overlay mode: the game keeps its own text and never waits; the translation is drawn over it.</summary>
+        public bool OverlayMode => DisplayMode == 4;
+
         // Automation
         public double AutoDelaySec = 0.3;
         public int AutoChoice = 0;            // 0 top option, 1 bottom option, 2 random
@@ -123,7 +137,7 @@ namespace VNHook
         public EmbedOptions ToEmbedOptions() => new EmbedOptions
         {
             TimeoutMs = (int)Math.Round(EmbedWaitSec * 1000),
-            DisplayMode = DisplayMode,
+            DisplayMode = DisplayMode == 4 ? 3 : DisplayMode,   // overlay: the game shows its original text
             FontName = GameFont ?? "",
             ScaleFont = ScaleFont,
             FontScale = FontScale,

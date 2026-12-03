@@ -121,6 +121,10 @@ namespace VNHook
                 string text = "";
                 try { using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) text = r.ReadToEnd(); } catch { }
                 int code = (int)resp.StatusCode;
+                // Google's free endpoint answers too many requests with an HTML "Sorry..." page (an IP block, not a real quota).
+                if (code == 429 && new Uri(url).Host.EndsWith("googleapis.com", StringComparison.OrdinalIgnoreCase))
+                    throw new EngineException("Google is blocking free translations from your connection for a while (too many requests). " +
+                                              "It usually lifts within an hour; until then use another engine, or set a different one as the fallback.");
                 string detail = ErrorDetail(text);
                 string what = code == 401 || code == 403 ? "the API key was refused"
                             : code == 429 ? "rate limit / quota reached"
@@ -134,6 +138,12 @@ namespace VNHook
         static string ErrorDetail(string body)
         {
             if (string.IsNullOrWhiteSpace(body)) return "";
+            if (body.TrimStart().StartsWith("<"))
+            {
+                // An HTML error page: show its title, never the markup.
+                var t = Regex.Match(body, @"<title[^>]*>(.*?)</title>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                return t.Success ? TranslationService.OneLine(WebUtility.HtmlDecode(t.Groups[1].Value).Trim()) : "";
+            }
             try
             {
                 var o = Json.Parse(body);

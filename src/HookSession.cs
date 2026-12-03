@@ -282,9 +282,9 @@ namespace VNHook
             }
 
             bool collect = AutomationActive && CollectOnly;
-            if (collect || !settings().ReplaceInGame || (AutomationActive && ReadOnlyAutomation))
+            if (collect || !settings().ReplaceInGame || settings().OverlayMode || (AutomationActive && ReadOnlyAutomation))
             {
-                // "Change text in game" is off, or read-only / collect automation: let the game show its own text
+                // "Change text in game" is off, overlay mode, or read-only / collect automation: let the game show its own text
                 // right away (no waiting, no lag) and translate the line in the background (or just record it).
                 System.Threading.Tasks.Task.Run(() =>
                 {

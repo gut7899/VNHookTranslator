@@ -448,6 +448,8 @@ function sourceOptions(src) {
     case 'engines': return idx(L.engines);
     case 'fallbacks': return [{ value: -1, label: 'Nothing (the line is retried later)' }].concat(idx(L.engines));
     case 'displayModes': return idx(L.displayModes);
+    case 'overlayPositions': return idx(L.overlayPositions);
+    case 'overlayColors': return idx(L.overlayColors);
     case 'autoModes': return idx(L.autoModes);
     case 'choices': return idx(L.choices);
     case 'efforts': return (L.efforts || []).map(v => ({ value: v, label: v }));
@@ -488,6 +490,10 @@ function afterSetting(keys) {
     for (const c of $$('[data-engine]')) c.classList.toggle('shown', used(+c.dataset.engine));
     const short = (app.lists.engineShort || [])[s.Engine] || 'AI';
     $('#useAiLabel').textContent = 'Translate new lines with ' + short;
+  }
+  if (keys.includes('DisplayMode')) {
+    // the Overlay card only matters in overlay mode (the last entry of Show in game)
+    for (const c of $$('[data-overlay-card]')) c.classList.toggle('shown', s.DisplayMode === 4);
   }
   if (keys.includes('LlmPreset')) {
     const p = (app.lists.presets || []).find(p => p.name === s.LlmPreset);

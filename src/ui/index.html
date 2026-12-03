@@ -302,55 +302,104 @@
   <!-- ============================================================ In-game text -->
   <section class="page" data-page="ingame">
     <div class="page-scroll">
-      <div class="columns">
-        <div class="card">
-          <div class="card-head">
-            <span class="head-ico" data-icon="ingameO"></span>
-            <h2>Text in the game</h2>
+      <div class="cols2">
+        <div class="col">
+          <div class="card">
+            <div class="card-head">
+              <span class="head-ico" data-icon="ingameO"></span>
+              <h2>Text in the game</h2>
+            </div>
+            <div class="settings">
+              <div class="setting" data-tip="On: lines are replaced with the translation inside the game (the game waits a moment on each new line).&#10;Off: the game keeps its own text and never waits — lines are still translated in the background, saved, and shown on the Live page.">
+                <div class="setting-text"><b>Change text in game</b><small>off = the game keeps its own text and never waits</small></div>
+                <label class="switch"><input type="checkbox" data-key="ReplaceInGame"><i></i></label>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Show in game</b></div>
+                <div class="select" data-key="DisplayMode" data-source="displayModes"></div>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Wait for translation</b><small>seconds the game waits for a new line before it shows the original (the line is still translated and saved)</small></div>
+                <div class="num" data-key="EmbedWaitSec" data-min="0.5" data-max="30" data-step="0.5" data-dec="1" data-unit="s"></div>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Wrap every</b><small>characters, so English words don't get split across lines (0 = let the game wrap)</small></div>
+                <div class="num" data-key="WrapChars" data-min="0" data-max="200" data-step="1"></div>
+              </div>
+            </div>
           </div>
-          <div class="settings">
-            <div class="setting" data-tip="On: lines are replaced with the translation inside the game (the game waits a moment on each new line).&#10;Off: the game keeps its own text and never waits — lines are still translated in the background, saved, and shown on the Live page.">
-              <div class="setting-text"><b>Change text in game</b><small>off = the game keeps its own text and never waits</small></div>
-              <label class="switch"><input type="checkbox" data-key="ReplaceInGame"><i></i></label>
+
+          <div class="card" data-overlay-card>
+            <div class="card-head">
+              <span class="head-ico" data-icon="ingameO"></span>
+              <h2>Overlay</h2>
             </div>
-            <div class="setting">
-              <div class="setting-text"><b>Show in game</b></div>
-              <div class="select" data-key="DisplayMode" data-source="displayModes"></div>
+            <div class="field">
+              <label>Overlay font</label>
+              <input class="input" data-key="OverlayFont" data-commit="change" placeholder="Segoe UI" spellcheck="false">
             </div>
-            <div class="setting">
-              <div class="setting-text"><b>Wait for translation</b><small>seconds the game waits for a new line before it shows the original (the line is still translated and saved)</small></div>
-              <div class="num" data-key="EmbedWaitSec" data-min="0.5" data-max="30" data-step="0.5" data-dec="1" data-unit="s"></div>
-            </div>
-            <div class="setting">
-              <div class="setting-text"><b>Wrap every</b><small>characters, so English words don't get split across lines (0 = let the game wrap)</small></div>
-              <div class="num" data-key="WrapChars" data-min="0" data-max="200" data-step="1"></div>
+            <div class="settings">
+              <div class="setting">
+                <div class="setting-text"><b>Position</b><small>where the box sits on the game window</small></div>
+                <div class="select" data-key="OverlayPosition" data-source="overlayPositions"></div>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Distance from the edge</b><small>% of the game window's height</small></div>
+                <div class="num" data-key="OverlayOffset" data-min="0" data-max="45" data-step="1" data-unit="%"></div>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Width</b><small>% of the game window's width</small></div>
+                <div class="num" data-key="OverlayWidth" data-min="20" data-max="100" data-step="5" data-unit="%"></div>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Text size</b><small>grows and shrinks with the game window</small></div>
+                <div class="num" data-key="OverlayFontSize" data-min="8" data-max="96" data-step="1" data-unit="px"></div>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Text colour</b></div>
+                <div class="select" data-key="OverlayColor" data-source="overlayColors"></div>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Background</b><small>0 = no box, 1 = solid</small></div>
+                <div class="slider" data-key="OverlayBgOpacity" data-min="0" data-max="1" data-step="0.01"></div>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Text outline</b><small>keeps the text readable on bright scenes</small></div>
+                <label class="switch"><input type="checkbox" data-key="OverlayOutline"><i></i></label>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Show the original too</b><small>the Japanese line, smaller, above the translation</small></div>
+                <label class="switch"><input type="checkbox" data-key="OverlayShowOriginal"><i></i></label>
+              </div>
             </div>
           </div>
         </div>
+        <div class="col">
+          <div class="card">
+            <div class="card-head">
+              <span class="head-ico" data-icon="font"></span>
+              <h2>Font and skipping</h2>
+            </div>
+            <div class="field">
+              <label>Game font</label>
+              <div class="row">
+                <input class="input grow" data-key="GameFont" data-commit="change" placeholder="the game's own font" spellcheck="false">
+                <button class="btn" data-cmd="font.pick"><span data-icon="font"></span>Pick…</button>
+              </div>
+            </div>
+            <div class="settings">
+              <div class="setting">
+                <div class="setting-text"><b>Scale text size</b><small>make the game's text bigger or smaller</small></div>
+                <div class="num" data-key="FontScale" data-min="0.5" data-max="2" data-step="0.05" data-dec="2" data-unit="×"></div>
+                <label class="switch"><input type="checkbox" data-key="ScaleFont"><i></i></label>
+              </div>
+              <div class="setting" data-tip="Holding Ctrl makes the game skip through text.&#10;&#10;Keep this ON. If you turn it off, every line you skip is sent to the AI, which overloads it (and burns through your usage limit) and may make the game or this app freeze or crash.">
+                <div class="setting-text"><b>Stop translating while Ctrl is held</b><small>Ctrl skips text in most games — skipped new lines stay in Japanese, already-translated ones still show</small></div>
+                <label class="switch"><input type="checkbox" data-key="PauseWhileCtrl"><i></i></label>
+              </div>
+            </div>
+          </div>
 
-        <div class="card">
-          <div class="card-head">
-            <span class="head-ico" data-icon="font"></span>
-            <h2>Font and skipping</h2>
-          </div>
-          <div class="field">
-            <label>Game font</label>
-            <div class="row">
-              <input class="input grow" data-key="GameFont" data-commit="change" placeholder="the game's own font" spellcheck="false">
-              <button class="btn" data-cmd="font.pick"><span data-icon="font"></span>Pick…</button>
-            </div>
-          </div>
-          <div class="settings">
-            <div class="setting">
-              <div class="setting-text"><b>Scale text size</b><small>make the game's text bigger or smaller</small></div>
-              <div class="num" data-key="FontScale" data-min="0.5" data-max="2" data-step="0.05" data-dec="2" data-unit="×"></div>
-              <label class="switch"><input type="checkbox" data-key="ScaleFont"><i></i></label>
-            </div>
-            <div class="setting" data-tip="Holding Ctrl makes the game skip through text.&#10;&#10;Keep this ON. If you turn it off, every line you skip is sent to the AI, which overloads it (and burns through your usage limit) and may make the game or this app freeze or crash.">
-              <div class="setting-text"><b>Stop translating while Ctrl is held</b><small>Ctrl skips text in most games — skipped new lines stay in Japanese, already-translated ones still show</small></div>
-              <label class="switch"><input type="checkbox" data-key="PauseWhileCtrl"><i></i></label>
-            </div>
-          </div>
         </div>
       </div>
       <p class="hint page-hint">Changes apply to the running game immediately. Lines that are already in the translation file appear instantly; new lines appear once they're translated.</p>

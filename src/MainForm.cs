@@ -15,7 +15,7 @@ namespace VNHook
         const string Version = "1.1";
         static readonly string[] Models = { "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2" };
         static readonly string[] Efforts = { "default", "low", "medium", "high", "xhigh", "max" };
-        static readonly string[] DisplayModes = { "Translation only", "Original + translation", "Translation + original", "Original only (no replacement)" };
+        static readonly string[] DisplayModes = { "Translation only", "Original + translation", "Translation + original", "Original only (no replacement)", "Overlay (drawn over the game window)" };
         static readonly string[] AutoModes =
         {
             "Translate in the game as it plays",
@@ -107,7 +107,7 @@ namespace VNHook
             translator.Usage += u => Ui(() => ShowUsage(u));
             session.Log += m => Ui(() => AppendLog(m));
             session.StateChanged += () => Ui(UpdateState);
-            session.ThreadChanged += t => Ui(() => ShowThread(t));
+            session.ThreadChanged += QueueThreadUpdate;
             session.ThreadGone += t => Ui(() => RemoveThread(t));
             auto.Log += m => Ui(() => AppendLog(m));
             auto.Changed += () => Ui(UpdateAutomationUi);
@@ -139,6 +139,8 @@ namespace VNHook
                 ["models"] = Models.Cast<object>().ToList(),
                 ["efforts"] = Efforts.Cast<object>().ToList(),
                 ["displayModes"] = DisplayModes.Cast<object>().ToList(),
+                ["overlayPositions"] = TextOverlay.PositionNames.Cast<object>().ToList(),
+                ["overlayColors"] = TextOverlay.ColorNames.Cast<object>().ToList(),
                 ["engines"] = Engines.Names.Cast<object>().ToList(),
                 ["engineShort"] = Enumerable.Range(0, Engines.Names.Length).Select(i => (object)Engines.ShortName((EngineKind)i)).ToList(),
                 ["presets"] = Engines.Presets.Select(p => (object)new Dictionary<string, object>
@@ -246,6 +248,8 @@ namespace VNHook
             "DisplayMode", "EmbedWaitSec", "WrapChars", "GameFont", "ScaleFont", "FontScale", "PauseWhileCtrl", "ReplaceInGame",
             "AutoDelaySec", "AutoChoice", "AutoEndAfterSec", "AutoWaitForLimit", "AutoSavePath", "HideDimness", "AutoMode",
             "AutoCollectDelaySec", "AutoBatchSize", "AutoAttach",
+            "OverlayPosition", "OverlayOffset", "OverlayWidth", "OverlayFontSize", "OverlayFont", "OverlayColor", "OverlayBgOpacity",
+            "OverlayShowOriginal", "OverlayOutline",
         };
 
         static readonly Dictionary<string, double[]> Limits = new Dictionary<string, double[]>
@@ -254,8 +258,10 @@ namespace VNHook
             ["EmbedWaitSec"] = new double[] { 0.5, 30 }, ["WrapChars"] = new double[] { 0, 200 }, ["FontScale"] = new double[] { 0.5, 2 },
             ["AutoDelaySec"] = new double[] { 0.05, 10 }, ["AutoChoice"] = new double[] { 0, 2 }, ["AutoEndAfterSec"] = new double[] { 30, 3600 },
             ["AutoMode"] = new double[] { 0, 3 }, ["AutoCollectDelaySec"] = new double[] { 0.03, 5 }, ["AutoBatchSize"] = new double[] { 5, 100 },
-            ["DisplayMode"] = new double[] { 0, 3 }, ["Engine"] = new double[] { 0, 4 }, ["FallbackEngine"] = new double[] { -1, 4 },
+            ["DisplayMode"] = new double[] { 0, 4 }, ["Engine"] = new double[] { 0, 4 }, ["FallbackEngine"] = new double[] { -1, 4 },
             ["HideDimness"] = new double[] { 0, 1 },
+            ["OverlayPosition"] = new double[] { 0, 2 }, ["OverlayOffset"] = new double[] { 0, 45 }, ["OverlayWidth"] = new double[] { 20, 100 },
+            ["OverlayFontSize"] = new double[] { 8, 96 }, ["OverlayColor"] = new double[] { 0, 5 }, ["OverlayBgOpacity"] = new double[] { 0, 1 },
         };
 
         Dictionary<string, object> SettingsDict()
@@ -307,6 +313,15 @@ namespace VNHook
                     break;
                 case "DisplayMode": case "EmbedWaitSec": case "ScaleFont": case "FontScale": case "GameFont":
                     session.ApplyDisplaySettings();
+                    if (key == "DisplayMode")
+                    {
+                        UpdateTextOverlay();
+                        if (S.OverlayMode) AppendLog("Overlay mode: the game keeps its own text and never waits; translations are drawn over the game window.");
+                    }
+                    break;
+                case "OverlayPosition": case "OverlayOffset": case "OverlayWidth": case "OverlayFontSize": case "OverlayFont":
+                case "OverlayColor": case "OverlayBgOpacity": case "OverlayShowOriginal": case "OverlayOutline":
+                    if (textOverlay != null && !textOverlay.IsDisposed) textOverlay.ReloadSettings();
                     break;
                 case "ReplaceInGame":
                     AppendLog(S.ReplaceInGame ? "Changing text in the game: on."
@@ -563,6 +578,20 @@ namespace VNHook
         {
             try { if (project != null && project.IsDirty) project.Save(); }
             catch (Exception ex) { AppendLog("Saving the translation file failed: " + ex.Message); }
+        }
+
+        // The periodic autosave runs off the UI thread: writing a large translation file must not stall the window.
+        int autosaveBusy;
+        void SaveProjectInBackground()
+        {
+            var p = project;
+            if (p == null || !p.IsDirty || System.Threading.Interlocked.Exchange(ref autosaveBusy, 1) == 1) return;
+            Task.Run(() =>
+            {
+                try { p.Save(); }
+                catch (Exception ex) { Ui(() => AppendLog("Saving the translation file failed: " + ex.Message)); }
+                finally { System.Threading.Interlocked.Exchange(ref autosaveBusy, 0); }
+            });
         }
 
         void SendNotes()
@@ -824,6 +853,8 @@ namespace VNHook
                 }
             }
             if (l.Origin != "retranslate" && (current == null || l == current || l.Time >= current.Time)) current = l;
+            if (l == current && (l.Origin == "game" || l.Origin == "window") && textOverlay != null && !textOverlay.IsDisposed)
+                textOverlay.SetLine(l.Original, l.Failed ? "" : l.Translation);
             Send("live", LiveDict(l));
             if (l.Origin == "retranslate" && l.Translation.Length > 0) SendRowsVersion();
         }
@@ -836,10 +867,34 @@ namespace VNHook
             ["selected"] = t.Selected, ["count"] = t.Count, ["last"] = TranslationService.OneLine(t.LastText ?? ""),
         };
 
-        void ShowThread(HookThread t)
+        // Text threads can fire many times a second (some hooks fire every frame). Updates are collected here and sent
+        // to the page at most ~8 times a second, so the hook callback never floods the UI thread and the WebView.
+        readonly object threadUpdateSync = new object();
+        readonly HashSet<HookThread> pendingThreads = new HashSet<HookThread>();
+        bool threadFlushQueued;
+
+        void QueueThreadUpdate(HookThread t)
         {
-            Send("thread", ThreadDict(t));
-            UpdateState();
+            lock (threadUpdateSync)
+            {
+                pendingThreads.Add(t);
+                if (threadFlushQueued) return;
+                threadFlushQueued = true;
+            }
+            Task.Delay(120).ContinueWith(_ => Ui(FlushThreadUpdates));
+        }
+
+        void FlushThreadUpdates()
+        {
+            HookThread[] list;
+            lock (threadUpdateSync)
+            {
+                list = pendingThreads.ToArray();
+                pendingThreads.Clear();
+                threadFlushQueued = false;
+            }
+            foreach (var t in list) Send("thread", ThreadDict(t));
+            if (list.Length > 0) UpdateState();
         }
 
         void RemoveThread(HookThread t)
@@ -1025,8 +1080,31 @@ namespace VNHook
                 overlay.Start();
             }
             else overlay?.Stop();
+            if (textOverlay != null && !textOverlay.IsDisposed) textOverlay.Hidden = hideOn;
             Send("spoiler", hideOn);
             UpdateAutomationUi();
+        }
+
+        // The "Overlay" display mode: a click-through box over the game window with the current translation.
+        TextOverlay textOverlay;
+        volatile IntPtr overlayGameHwnd;
+
+        void UpdateTextOverlay()
+        {
+            if (!S.OverlayMode || !session.IsAttached)
+            {
+                if (textOverlay != null && !textOverlay.IsDisposed) { textOverlay.Stop(); if (!session.IsAttached) textOverlay.Clear(); }
+                return;
+            }
+            overlayGameHwnd = MainWindowOf(CurrentGamePid());
+            if (textOverlay == null || textOverlay.IsDisposed)
+            {
+                textOverlay = new TextOverlay(() => overlayGameHwnd, () => S);
+                if (current != null && (current.Origin == "game" || current.Origin == "window"))
+                    textOverlay.SetLine(current.Original, current.Failed ? "" : current.Translation);
+            }
+            textOverlay.Hidden = hideOn;
+            textOverlay.Start();
         }
 
         // =================================================================== timer / shutdown
@@ -1039,7 +1117,7 @@ namespace VNHook
             if (ticks % 3 == 0) UpdateState();
             if (ticks % 5 == 0)
             {
-                SaveProject();
+                SaveProjectInBackground();
                 if (settingsDirty) { settingsDirty = false; S.Save(); }
             }
             if (ticks % 3 == 0 && prewarmPending && session.IsAttached && session.Connected && !notesFocused)
@@ -1051,6 +1129,7 @@ namespace VNHook
             // Hide / mute follow the game (it may restart or open new audio streams).
             if (hideOn) gameHwnd = MainWindowOf(CurrentGamePid());
             if (muteOn && ticks % 2 == 0) ApplyMute();
+            UpdateTextOverlay();
             UpdateAutomationUi();
 
             // Auto-hook: when the last game appears (or restarts), hook it.
@@ -1091,6 +1170,7 @@ namespace VNHook
                 try { Task.Run(() => AudioMuter.SetMute(pid, false)).Wait(3000); } catch { }
             }
             try { overlay?.Close(); } catch { }
+            try { textOverlay?.Close(); } catch { }
             try { session.Detach(); } catch { }
             try { ClaudePool.Shutdown(); } catch { }
             SaveProject();

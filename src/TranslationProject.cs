@@ -33,6 +33,7 @@ namespace VNHook
         public const string FormatId = "vn-hook-translator/translation";
 
         readonly object sync = new object();
+        readonly object saveSync = new object(); // one write to the file at a time
         readonly List<LineEntry> lines = new List<LineEntry>();
         readonly Dictionary<string, LineEntry> index = new Dictionary<string, LineEntry>(StringComparer.Ordinal);
         readonly List<SavedHook> hooks = new List<SavedHook>();
@@ -284,11 +285,17 @@ namespace VNHook
         public void Save()
         {
             if (string.IsNullOrEmpty(FilePath)) return;
-            int v;
-            string text;
-            lock (sync) { v = Version; text = Json.Serialize(ToJson()); }
-            FileUtil.WriteAllTextAtomic(FilePath, text);
-            lock (sync) savedVersion = v;
+            // Take a snapshot under the lock (fast), then serialize and write without it: the hook asks this file for
+            // cached lines while the game waits, so a big file being written must never hold those lookups up.
+            lock (saveSync)
+            {
+                int v;
+                Dictionary<string, object> d;
+                lock (sync) { v = Version; d = ToJson(); }
+                string text = Json.Serialize(d);
+                FileUtil.WriteAllTextAtomic(FilePath, text);
+                lock (sync) if (v > savedVersion) savedVersion = v;
+            }
         }
 
         public void ExportTo(string path, string modelNote)
