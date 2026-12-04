@@ -23,7 +23,7 @@ namespace VNHook
             "Collect first, translate at the end (fastest)",
             "Read silently without playing (you play)",
         };
-        static readonly string[] AutoChoices = { "the top option", "the bottom option", "a random option" };
+        static readonly string[] AutoChoices = { "the top option", "the bottom option", "a random option", "a new route each run (logged)" };
         // --tab=N keeps the numbering of the old tab strip.
         static readonly string[] Pages = { "live", "engine", "translator", "ingame", "translations", "hooks", "log", "automation" };
 
@@ -109,6 +109,9 @@ namespace VNHook
             session.StateChanged += () => Ui(UpdateState);
             session.ThreadChanged += QueueThreadUpdate;
             session.ThreadGone += t => Ui(() => RemoveThread(t));
+            session.LineSeen += text => { finder?.NoteLine(text); Ui(() => OnDialogueLine(text)); };
+            session.SpeakerSeen += name => Ui(() => OnSpeaker(name));
+            auto.Exclusions = () => new RectangleF?[] { finder?.Found, finder?.FoundName };
             auto.Log += m => Ui(() => AppendLog(m));
             auto.Changed += () => Ui(UpdateAutomationUi);
             auto.Finished += msg => Ui(() => OnAutomationFinished(msg));
@@ -141,6 +144,7 @@ namespace VNHook
                 ["displayModes"] = DisplayModes.Cast<object>().ToList(),
                 ["overlayPositions"] = TextOverlay.PositionNames.Cast<object>().ToList(),
                 ["overlayColors"] = TextOverlay.ColorNames.Cast<object>().ToList(),
+                ["overlayAligns"] = TextOverlay.AlignNames.Cast<object>().ToList(),
                 ["engines"] = Engines.Names.Cast<object>().ToList(),
                 ["engineShort"] = Enumerable.Range(0, Engines.Names.Length).Select(i => (object)Engines.ShortName((EngineKind)i)).ToList(),
                 ["presets"] = Engines.Presets.Select(p => (object)new Dictionary<string, object>
@@ -163,6 +167,8 @@ namespace VNHook
             SendLogin();
             if (usageText.Length > 0) Send("usage", usageText);
             SendNotes();
+            SendOverlayStatus();
+            SendRoutes();
             Send("threadsReset", session.Threads().Select(ThreadDict).Cast<object>().ToList());
             Send("liveReset", liveOrder.Select(LiveDict).Cast<object>().ToList());
             Send("logReset", logLines.Cast<object>().ToList());
@@ -205,6 +211,19 @@ namespace VNHook
 
                 case "notes.set":
                     if (project != null) project.Context = d.Str("text") ?? "";
+                    break;
+                case "names.set":
+                    if (project != null) project.Names = d.Str("text") ?? "";
+                    break;
+                case "routes.clear":
+                    if (project != null) { project.ClearRoutes(); AppendLog("Route log cleared: the next run starts again from option 1."); }
+                    SendRoutes();
+                    break;
+                case "overlay.refind":
+                    if (project != null) project.TextBoxArea = "";
+                    if (finder != null) { finder.Reset(true); AppendLog("Overlay: looking for the game's text box again — advance a few lines."); }
+                    textOverlay?.ReloadSettings();
+                    SendOverlayStatus();
                     break;
                 case "notes.focus":
                     notesFocused = d.Bool("on", false);
@@ -249,19 +268,22 @@ namespace VNHook
             "AutoDelaySec", "AutoChoice", "AutoEndAfterSec", "AutoWaitForLimit", "AutoSavePath", "HideDimness", "AutoMode",
             "AutoCollectDelaySec", "AutoBatchSize", "AutoAttach",
             "OverlayPosition", "OverlayOffset", "OverlayWidth", "OverlayFontSize", "OverlayFont", "OverlayColor", "OverlayBgOpacity",
-            "OverlayShowOriginal", "OverlayOutline",
+            "OverlayShowOriginal", "OverlayOutline", "OverlayAutoPlace", "OverlayBlur", "ReplaceNames", "OverlayAlign",
+            "OverlayTextSpeed", "OverlayAnimate",
+            "StaticText", "AutoUseCtrl",
         };
 
         static readonly Dictionary<string, double[]> Limits = new Dictionary<string, double[]>
         {
             ["ContextLines"] = new double[] { 0, 50 }, ["MaxParallel"] = new double[] { 1, 6 }, ["LlmTemperature"] = new double[] { 0, 2 },
             ["EmbedWaitSec"] = new double[] { 0.5, 30 }, ["WrapChars"] = new double[] { 0, 200 }, ["FontScale"] = new double[] { 0.5, 2 },
-            ["AutoDelaySec"] = new double[] { 0.05, 10 }, ["AutoChoice"] = new double[] { 0, 2 }, ["AutoEndAfterSec"] = new double[] { 30, 3600 },
+            ["AutoDelaySec"] = new double[] { 0.05, 10 }, ["AutoChoice"] = new double[] { 0, 3 }, ["AutoEndAfterSec"] = new double[] { 30, 3600 },
             ["AutoMode"] = new double[] { 0, 3 }, ["AutoCollectDelaySec"] = new double[] { 0.03, 5 }, ["AutoBatchSize"] = new double[] { 5, 100 },
             ["DisplayMode"] = new double[] { 0, 4 }, ["Engine"] = new double[] { 0, 4 }, ["FallbackEngine"] = new double[] { -1, 4 },
             ["HideDimness"] = new double[] { 0, 1 },
             ["OverlayPosition"] = new double[] { 0, 2 }, ["OverlayOffset"] = new double[] { 0, 45 }, ["OverlayWidth"] = new double[] { 20, 100 },
             ["OverlayFontSize"] = new double[] { 8, 96 }, ["OverlayColor"] = new double[] { 0, 5 }, ["OverlayBgOpacity"] = new double[] { 0, 1 },
+            ["OverlayAlign"] = new double[] { 0, 2 }, ["OverlayTextSpeed"] = new double[] { 0, 300 },
         };
 
         Dictionary<string, object> SettingsDict()
@@ -321,7 +343,24 @@ namespace VNHook
                     break;
                 case "OverlayPosition": case "OverlayOffset": case "OverlayWidth": case "OverlayFontSize": case "OverlayFont":
                 case "OverlayColor": case "OverlayBgOpacity": case "OverlayShowOriginal": case "OverlayOutline":
+                case "OverlayBlur": case "OverlayAlign": case "OverlayTextSpeed": case "OverlayAnimate":
                     if (textOverlay != null && !textOverlay.IsDisposed) textOverlay.ReloadSettings();
+                    nameTag?.ReloadSettings();
+                    foreach (var c in choiceLabels) c?.ReloadSettings();
+                    break;
+                case "StaticText":
+                    session.ApplyStaticText();
+                    AppendLog(S.StaticText ? "Static text (menus, settings, save panels) is translated now, wherever the hook can replace text in the game."
+                                           : "Static text is left as it is.");
+                    break;
+                case "OverlayAutoPlace":
+                    UpdateTextOverlay();
+                    if (textOverlay != null && !textOverlay.IsDisposed) textOverlay.ReloadSettings();
+                    SendOverlayStatus();
+                    break;
+                case "ReplaceNames":
+                    AppendLog(S.ReplaceNames ? "Names from the name list replace the game's name box in every mode."
+                                             : "Names from the name list only replace the name box when the game's text is replaced too.");
                     break;
                 case "ReplaceInGame":
                     AppendLog(S.ReplaceInGame ? "Changing text in the game: on."
@@ -569,7 +608,9 @@ namespace VNHook
                 project = new TranslationProject { GameExe = exeName, GameTitle = title, FilePath = TranslationProject.PathFor(exeName) + ".new.json" };
             }
             session.Project = project;
+            StopFinder();   // restarted for this game's text box on the next tick
             SendNotes();
+            SendRoutes();
             SendRowsVersion();
             UpdateState();
         }
@@ -596,10 +637,17 @@ namespace VNHook
 
         void SendNotes()
         {
+            string forGame = project == null ? "" : string.IsNullOrEmpty(project.GameTitle) ? project.GameExe : project.GameTitle;
             Send("notes", new Dictionary<string, object>
             {
                 ["text"] = project?.Context ?? "",
-                ["for"] = project == null ? "" : string.IsNullOrEmpty(project.GameTitle) ? project.GameExe : project.GameTitle,
+                ["for"] = forGame,
+                ["enabled"] = project != null,
+            });
+            Send("names", new Dictionary<string, object>
+            {
+                ["text"] = project?.Names ?? "",
+                ["for"] = forGame,
                 ["enabled"] = project != null,
             });
         }
@@ -842,6 +890,8 @@ namespace VNHook
 
         void ShowLive(LiveLine l)
         {
+            if (l.Origin == "name" || l.Origin == "static") return;   // name boxes and menus aren't dialogue lines
+            if (l.Origin == "choice") { Send("live", LiveDictFor(l)); return; }
             if (!liveIds.ContainsKey(l))
             {
                 liveIds[l] = nextLiveId++;
@@ -859,12 +909,19 @@ namespace VNHook
             if (l.Origin == "retranslate" && l.Translation.Length > 0) SendRowsVersion();
         }
 
+        Dictionary<string, object> LiveDictFor(LiveLine l)
+        {
+            if (!liveIds.ContainsKey(l)) { liveIds[l] = nextLiveId++; liveOrder.Add(l); }
+            return LiveDict(l);
+        }
+
         static string ThreadKey(HookThread t) => t.Tp.processId + ":" + t.Tp;
 
         static Dictionary<string, object> ThreadDict(HookThread t) => new Dictionary<string, object>
         {
             ["key"] = ThreadKey(t), ["name"] = t.Name ?? "", ["code"] = t.Code ?? "", ["embeddable"] = t.Embeddable,
             ["selected"] = t.Selected, ["count"] = t.Count, ["last"] = TranslationService.OneLine(t.LastText ?? ""),
+            ["kind"] = t.IsNameThread ? "names" : t.StaticEmbed ? "static" : "",
         };
 
         // Text threads can fire many times a second (some hooks fire every frame). Updates are collected here and sent
@@ -1016,6 +1073,7 @@ namespace VNHook
         void OnAutomationFinished(string message)
         {
             if (closing) return;
+            SendRoutes();
             UpdateAutomationUi();
             try { FlashWindow(); } catch { }
             Info(message, "ok", "Automation");
@@ -1081,6 +1139,8 @@ namespace VNHook
             }
             else overlay?.Stop();
             if (textOverlay != null && !textOverlay.IsDisposed) textOverlay.Hidden = hideOn;
+            if (nameTag != null) nameTag.Hidden = hideOn;
+            foreach (var c in choiceLabels) if (c != null) c.Hidden = hideOn;
             Send("spoiler", hideOn);
             UpdateAutomationUi();
         }
@@ -1089,22 +1149,218 @@ namespace VNHook
         TextOverlay textOverlay;
         volatile IntPtr overlayGameHwnd;
 
+        // Finds the game's own text box so the overlay can sit on it (the "Find the text box" switch).
+        volatile TextBoxFinder finder;
+
+        void StartFinder()
+        {
+            var f = new TextBoxFinder();
+            // Saved as "text area;name box" (the name box part is optional).
+            var parts = (project?.TextBoxArea ?? "").Split(';');
+            var saved = ParseArea(parts[0]);
+            if (saved != null) f.Seed(saved.Value, parts.Length > 1 ? ParseArea(parts[1]) : null);
+            f.Changed += () => Ui(OnFinderChanged);
+            finder = f;
+            f.Start(() => overlayGameHwnd);
+            SendOverlayStatus();
+        }
+
+        void StopFinder()
+        {
+            var f = finder;
+            if (f == null) return;
+            finder = null;
+            f.Dispose();
+            SendOverlayStatus();
+        }
+
+        void OnFinderChanged()
+        {
+            var f = finder;
+            if (f == null) return;
+            UpdateChoices();
+            var area = f.Found;
+            if (area != null && project != null)
+            {
+                Func<RectangleF, string> fmt = r => string.Join(",", new[] { r.X, r.Y, r.Width, r.Height }
+                    .Select(v => v.ToString("0.####", CultureInfo.InvariantCulture)));
+                var nameBox = f.FoundName;
+                string text = fmt(area.Value) + (nameBox != null ? ";" + fmt(nameBox.Value) : "");
+                bool moved = text.Split(';')[0] != (project.TextBoxArea ?? "").Split(';')[0];
+                if (text != project.TextBoxArea) project.TextBoxArea = text;
+                if (moved)
+                {
+                    var a = area.Value;
+                    AppendLog(string.Format(CultureInfo.InvariantCulture, "Overlay: the game's text is at {0:0}–{1:0}% across and {2:0}–{3:0}% down the window; the box sits there now.",
+                        a.Left * 100, a.Right * 100, a.Top * 100, a.Bottom * 100));
+                }
+            }
+            if (textOverlay != null && !textOverlay.IsDisposed) textOverlay.ReloadSettings();
+            SendOverlayStatus();
+        }
+
+        static RectangleF? ParseArea(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return null;
+            var parts = s.Split(',');
+            if (parts.Length != 4) return null;
+            var v = new float[4];
+            for (int i = 0; i < 4; i++)
+                if (!float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out v[i]) || v[i] < 0 || v[i] > 1) return null;
+            if (v[2] <= 0 || v[3] <= 0) return null;
+            return new RectangleF(v[0], v[1], v[2], v[3]);
+        }
+
+        void SendOverlayStatus()
+        {
+            var f = finder;
+            string text = !S.OverlayAutoPlace ? ""
+                : f != null ? f.Status
+                : "Starts once the game is hooked in Overlay mode.";
+            Send("overlayAuto", new Dictionary<string, object> { ["status"] = text, ["found"] = f != null && f.Found != null });
+        }
+
         void UpdateTextOverlay()
         {
             if (!S.OverlayMode || !session.IsAttached)
             {
                 if (textOverlay != null && !textOverlay.IsDisposed) { textOverlay.Stop(); if (!session.IsAttached) textOverlay.Clear(); }
+                nameTag?.Stop();
+                foreach (var c in choiceLabels) c?.Stop();
+                StopFinder();
                 return;
             }
             overlayGameHwnd = MainWindowOf(CurrentGamePid());
+            if (S.OverlayAutoPlace) { if (finder == null) StartFinder(); }
+            else StopFinder();
             if (textOverlay == null || textOverlay.IsDisposed)
             {
-                textOverlay = new TextOverlay(() => overlayGameHwnd, () => S);
+                textOverlay = new TextOverlay(() => overlayGameHwnd, () => S, () => finder?.Found, false,
+                                              () => finder?.CurrentText,
+                                              () => S.OverlayAutoPlace && finder != null && (finder.GameTextHidden || ChoicesShown));
                 if (current != null && (current.Origin == "game" || current.Origin == "window"))
                     textOverlay.SetLine(current.Original, current.Failed ? "" : current.Translation);
             }
             textOverlay.Hidden = hideOn;
             textOverlay.Start();
+
+            // The game's name box and choices get their own little boxes (only where the text box was found).
+            if (nameTag == null || nameTag.IsDisposed)
+                nameTag = new TextOverlay(() => overlayGameHwnd, () => S,
+                                          () => S.OverlayAutoPlace && S.ReplaceNames ? finder?.FoundName : null, true, null,
+                                          () => finder != null && finder.GameTextHidden);
+            nameTag.Hidden = hideOn;
+            nameTag.Start();
+            for (int i = 0; i < choiceLabels.Length; i++)
+            {
+                int k = i;
+                if (choiceLabels[i] == null || choiceLabels[i].IsDisposed)
+                    choiceLabels[i] = new TextOverlay(() => overlayGameHwnd, () => S, () => ChoiceArea(k), true);
+                choiceLabels[i].Hidden = hideOn;
+                choiceLabels[i].Start();
+            }
+        }
+
+        // ------------------------------------------------------------------ name box
+
+        TextOverlay nameTag;
+        string speaker = "";
+        DateTime speakerAt = DateTime.MinValue;
+
+        /// <summary>The game's name box showed a name: the box over it shows the English name.</summary>
+        void OnSpeaker(string jp)
+        {
+            speakerAt = DateTime.Now;
+            if (jp == speaker) return;
+            speaker = jp;
+            ShowSpeaker();
+        }
+
+        void ShowSpeaker()
+        {
+            if (nameTag == null || nameTag.IsDisposed) return;
+            string jp = speaker;
+            if (jp.Length == 0 || project == null) { nameTag.SetText(""); return; }
+            string en;
+            if (project.NameList.TryNameLine(jp, out en) || translator.TryCached(jp, out en)) { nameTag.SetText(en); return; }
+            nameTag.SetText("");   // the game's own name shows until the translation is in
+            translator.Request(jp, "name").ContinueWith(t =>
+            {
+                var r = t.Result;
+                Ui(() => { if (speaker == jp && r.Ok && nameTag != null && !nameTag.IsDisposed) nameTag.SetText(r.Translation); });
+            });
+        }
+
+        string lastDialogue = "";
+
+        /// <summary>A dialogue line: if no name came with it, nobody is named (narration).</summary>
+        void OnDialogueLine(string text)
+        {
+            if (text == lastDialogue) return;   // the same line asked for again
+            lastDialogue = text;
+            var lineAt = DateTime.Now;
+            Task.Delay(1500).ContinueWith(_ => Ui(() =>
+            {
+                if (speakerAt < lineAt.AddSeconds(-1.5) && speaker.Length > 0) { speaker = ""; ShowSpeaker(); }
+            }));
+        }
+
+        // ------------------------------------------------------------------ choices
+
+        readonly TextOverlay[] choiceLabels = new TextOverlay[ChoiceDetector.MaxOptions];
+        RectangleF[] choiceAreas = new RectangleF[0];
+        string[] choiceTexts = new string[0];
+
+        bool ChoicesShown => choiceTexts.Any(t => !string.IsNullOrEmpty(t)) && (finder?.Options.Length ?? 0) >= 2;
+
+        RectangleF? ChoiceArea(int i) =>
+            i < choiceAreas.Length && i < choiceTexts.Length && !string.IsNullOrEmpty(choiceTexts[i]) ? choiceAreas[i] : (RectangleF?)null;
+
+        /// <summary>A choice menu appeared (or went away): each option gets a box with its translation, when the hook sent the options' text.</summary>
+        void UpdateChoices()
+        {
+            var opts = finder?.Options ?? new RectangleF[0];
+            if (opts.Length == choiceAreas.Length && opts.SequenceEqual(choiceAreas)) return;
+            choiceAreas = opts;
+            choiceTexts = new string[opts.Length];
+            foreach (var c in choiceLabels) c?.SetText("");
+            if (opts.Length < 2) return;
+            var texts = session.ChoiceTexts(opts.Length, opts.Select(o => o.Width).ToList());
+            if (texts != null && texts.All(session.ReplacedInGame))
+            {
+                AppendLog("A choice with " + opts.Length + " options is on screen; the game shows them translated: " + string.Join(" / ", texts));
+                return;
+            }
+            AppendLog("A choice with " + opts.Length + " options is on screen" +
+                      (texts == null ? " (no hook sent their text, so they stay as they are)." : ": " + string.Join(" / ", texts)));
+            if (texts == null) return;
+            for (int i = 0; i < opts.Length && i < choiceLabels.Length; i++)
+            {
+                int k = i;
+                string jp = texts[i], tl;
+                if (translator.TryCached(jp, out tl)) { choiceTexts[k] = tl; choiceLabels[k]?.SetText(tl); continue; }
+                translator.Request(jp, "choice").ContinueWith(t =>
+                {
+                    var r = t.Result;
+                    Ui(() =>
+                    {
+                        if (!r.Ok || k >= choiceTexts.Length || choiceAreas != opts) return;
+                        choiceTexts[k] = r.Translation;
+                        choiceLabels[k]?.SetText(r.Translation);
+                    });
+                });
+            }
+        }
+
+        // ------------------------------------------------------------------ route log (automation)
+
+        void SendRoutes()
+        {
+            var runs = project?.Routes ?? new List<RouteRun>();
+            Send("routes", runs.Select((r, i) => (object)new Dictionary<string, object>
+            {
+                ["n"] = i + 1, ["picks"] = r.Describe(), ["finished"] = r.Finished, ["date"] = r.Date ?? "",
+            }).ToList());
         }
 
         // =================================================================== timer / shutdown
@@ -1171,6 +1427,8 @@ namespace VNHook
             }
             try { overlay?.Close(); } catch { }
             try { textOverlay?.Close(); } catch { }
+            try { nameTag?.Close(); foreach (var c in choiceLabels) c?.Close(); } catch { }
+            try { var f = finder; finder = null; f?.Dispose(); } catch { }
             try { session.Detach(); } catch { }
             try { ClaudePool.Shutdown(); } catch { }
             SaveProject();

@@ -16,6 +16,9 @@ Your settings and translation files are kept in the `data` folder next to the ex
 
 ## Features
 
+### Welcome
+- Shown when the app opens, with everything easing in: where to get started, and two presets. **Box preset** draws translations in a box over the game (the game never waits). **Hooking preset** replaces all the text inside the game. It goes away once you open any other page.
+
 ### Live
 - Shows the line currently on screen and a list of recent lines with their status (translating, done, failed), original and translation.
 - **Hook game / Unhook**, and **Auto-hook**, which reattaches to the last game when it starts.
@@ -49,9 +52,23 @@ Your settings and translation files are kept in the `data` folder next to the ex
   - **Overlay**: the game keeps its own text and never waits; the translation is drawn in a click-through box over the game window. Use this for games that lag when their text is replaced.
 - **Wait for translation**: how long the game waits for a new line before showing the original (the line is still translated and saved).
 - **Wrap every N characters**, so English words don't get split across lines.
-- **Overlay settings** (shown when Overlay is picked): font, position (bottom, middle, top), distance from the edge, width, text size (scales with the game window), text colour, background opacity, text outline, and showing the original line above the translation.
+- **Overlay settings** (shown when Overlay is picked): font, position (bottom, middle, top), distance from the edge, width, text size (scales with the game window), text alignment (left by default, so it lines up with the game's text), text colour, background opacity, text outline, and showing the original line above the translation. The game's own line breaks are ignored; the box wraps the translation itself.
+  - **Text speed**: the translation types itself out, in characters per second (0 = all at once). The lines don't re-wrap while it types.
+  - **Animate box bounding**: the box glides and resizes to its new place instead of snapping.
+  - **Find the text box automatically**: watches the game while you read and learns where its dialogue appears (the part of the picture that changes with every new line), then puts the box right over the game's own text. It works with any engine (it only looks at the picture), needs a few lines to learn, remembers the spot for each game, and has a **Find again** button. Until it finds the box, the manual position is used.
+    - The box is sized to the current line's own text: it covers the Japanese, and is only as wide as the translation needs, never past the end of the game's text area.
+    - It skips what can't help (scene changes, Ctrl skipping) and ignores pictures beside the text, like the speaker's face in a corner of the text box.
+    - It also finds the game's **name box**, and the box hides while the game shows no dialogue (for example during a choice).
+  - **Choices**: when a choice menu appears (2–5 options centred above each other), each option gets its own box with its translation, if the hook sent the options' text.
+  - **Blur behind the box**: blurs the game behind the box like frosted glass instead of a plain fill, so it blends in with the scene (needs Windows' transparency effects on).
 - **Game font** and **Scale text size** for replaced text.
 - **Stop translating while Ctrl is held**: skipping with Ctrl doesn't spend requests. Lines already translated still show.
+- **Hook static text**: static text is text that isn't dialogue and never changes, like game settings, save panels and menus. When it's on, the game's other replaceable text threads are hooked too; their text is translated once (several labels per request), saved, and shown in the game from then on. It never waits and never shows up as dialogue. It only works where the hook can replace text; menus drawn as pictures can't be hooked.
+- **Character names**: a per-game list of `Japanese = English` names (several spellings: `愛実, あいみ = Aimi`).
+  - Lines that are only a name (the game's name box) are swapped for the English name right away, with no request. With **Replace names in the game** on, this happens in every mode, even in Overlay mode or with Change text in game off.
+  - The thread that carries the name box is found by itself (it only ever sends names) and marked "name box" on the Text hooks page. When the hook can't replace it, Overlay mode covers the game's name box with a small box showing the English name; names not in the list are translated once and remembered.
+  - The translator always spells these names this way in the dialogue too (AI engines get the list; Google, DeepL and Microsoft get the names swapped in before translating).
+  - Saved with the game's translation file and included in exports.
 
 ### Translations
 - Every line in the game's translation file, with who translated it.
@@ -63,6 +80,7 @@ Your settings and translation files are kept in the `data` folder next to the ex
 ### Text hooks
 - Lists the game's text threads with how many lines each has, the last text and the hook code.
 - Tick the dialogue thread. Threads that can be replaced in the game are translated there; others only on the Live page (or the overlay).
+- Text sent several times over by the hook (「「真真…, 愛実愛実…) is cleaned up. Threads are tagged "name box" or "static text" when they are found to be one.
 - LunaHook's in-game hooks are picked automatically the first time you hook a game. Your choice is remembered per game.
 - **Custom hook code**: insert a hook code by hand.
 
@@ -74,8 +92,11 @@ Plays the game by itself so every line gets translated, e.g. to build a full tra
   - Collect first, translate at the end (fastest, no lag, far fewer requests, sent in batches)
   - Read silently without playing (you play, it collects)
 - Collect pace and lines per batch request, and a **Translate them** button for collected lines.
+- **Use LCTRL instead** (collect mode): holds Left Ctrl so the game skips through everything by itself instead of being clicked line by line. It assumes the game uses Left Ctrl to skip, so it may not work in every game. Keys only reach the window in front, so keep the game in front; Ctrl is let go the moment another window is in front, so typing elsewhere is safe. At a choice it lets go, picks an option and carries on.
 - **Mute program** (Windows volume mixer) and **Hide program**, which darkens the game and hides lines in the app so you don't spoil yourself. Adjustable dimness.
-- Pause per line, finish after N seconds without new text, pick the top, bottom or a random option at choices.
+- Pause per line, and finish after N seconds without new text.
+- **Choices**: the options are found in the picture of the game (up to 5, numbered top to bottom) and clicked directly. Pick the top, bottom or a random option, or **a new route each run**.
+- **Route log**: every run logs the option it picked at each choice (e.g. 1 → 3 → 1) and whether it reached the end. With "a new route each run", each run takes a route no run has taken yet (2 → 1 → 1, then 1 → 2 → 1 …) until every route has been played to the end. Start each run from the same place so the choices line up. The log is kept per game and can be cleared.
 - **Wait out usage limits**: if the AI's usage limit runs out, wait for it to reset and carry on.
 - Saves the JSON every 25 new lines and when the run ends.
 - Clicks go straight to the game window, so you can keep using your PC. Don't close or minimise the game.

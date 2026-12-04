@@ -173,6 +173,7 @@ const nav = (function sidebar() {
   return {
     setActive: p => {
       $$('.nav-item', list).forEach(b => b.classList.toggle('active', b.dataset.page === p));
+      mark.style.opacity = list.querySelector('.nav-item[data-page="' + p + '"]') ? '' : '0';   // nothing to mark on the welcome page
       placeMark(false);
     },
   };
@@ -180,14 +181,22 @@ const nav = (function sidebar() {
 
 function showPage(name) {
   if (!name || name === app.page) return;
+  if (name === 'welcome' && app.welcomeGone) name = 'live';
   const next = $(`.page[data-page="${name}"]`);
   if (!next) return;
+  if (name !== 'welcome' && !app.welcomeGone) {
+    // the welcome page is only for when the app opens: once you go anywhere else it's gone for good
+    app.welcomeGone = true;
+    const w = $('.page[data-page="welcome"]');
+    if (w) setTimeout(() => w.remove(), 400);
+    document.body.classList.remove('intro');
+  }
   Menu.close(true);
   for (const p of $$('.page')) if (p !== next) p.classList.remove('active');
   next.classList.add('active');
   app.page = name;
   nav.setActive(name);
-  const info = NAV.find(n => n[0] === name);
+  const info = NAV.find(n => n[0] === name) || ['welcome', 'Welcome', 'where to get started'];
   $('#pageTitle').textContent = info[1];
   $('#pageSub').textContent = info[2];
   const title = $('.page-title');
@@ -450,6 +459,7 @@ function sourceOptions(src) {
     case 'displayModes': return idx(L.displayModes);
     case 'overlayPositions': return idx(L.overlayPositions);
     case 'overlayColors': return idx(L.overlayColors);
+    case 'overlayAligns': return idx(L.overlayAligns);
     case 'autoModes': return idx(L.autoModes);
     case 'choices': return idx(L.choices);
     case 'efforts': return (L.efforts || []).map(v => ({ value: v, label: v }));
@@ -495,6 +505,7 @@ function afterSetting(keys) {
     // the Overlay card only matters in overlay mode (the last entry of Show in game)
     for (const c of $$('[data-overlay-card]')) c.classList.toggle('shown', s.DisplayMode === 4);
   }
+  if (keys.includes('OverlayAutoPlace')) updateAutoPlace();
   if (keys.includes('LlmPreset')) {
     const p = (app.lists.presets || []).find(p => p.name === s.LlmPreset);
     app.preset.setValue(s.LlmPreset);
@@ -544,7 +555,8 @@ on.init = d => {
   $('#navFoot').textContent = 'VN Hook Translator ' + (d.version || '');
   document.body.classList.toggle('maximized', !!d.max);
   document.body.classList.toggle('native-drag', !!d.nativeDrag);
-  showPage(d.page || app.page || 'live');
+  if (!d.page && !app.page && !app.welcomeGone) document.body.classList.add('intro');
+  showPage(d.page || app.page || (app.welcomeGone ? 'live' : 'welcome'));
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('booting')));
 };
 
@@ -698,6 +710,70 @@ $('#btnFetchModels').addEventListener('click', async () => {
     toast(list.length + ' model(s) found', 'ok');
   }
 });
+
+// ------------------------------------------------------------------ in-game page: finding the text box
+
+app.autoPlace = { status: '', found: false };
+function updateAutoPlace() {
+  const on = !!app.settings.OverlayAutoPlace, a = app.autoPlace;
+  const box = $('#autoPlace');
+  box.classList.toggle('shown', on && !!a.status);
+  box.classList.toggle('found', a.found);
+  $('#autoPlaceStatus').textContent = a.status || '';
+  // the manual position only applies until the text box is found
+  for (const el of $$('[data-manual-place]')) el.classList.toggle('dim', on && a.found);
+}
+on.overlayAuto = d => { app.autoPlace = { status: d.status || '', found: !!d.found }; updateAutoPlace(); };
+
+// ------------------------------------------------------------------ welcome page
+
+const PRESETS = {
+  // what the program is set up with now: the overlay box over the game's text
+  box: {
+    DisplayMode: 4, OverlayAutoPlace: true, OverlayAnimate: true, OverlayBlur: true, OverlayBgOpacity: 0,
+    OverlayShowOriginal: true, OverlayOutline: true, OverlayAlign: 0, OverlayTextSpeed: 60, OverlayFontSize: 30,
+    OverlayColor: 1, ReplaceNames: true, StaticText: true,
+  },
+  // every piece of text replaced inside the game itself
+  hook: { DisplayMode: 0, ReplaceInGame: true, ReplaceNames: true, StaticText: true },
+};
+for (const b of $$('[data-preset]')) b.addEventListener('click', () => {
+  for (const [k, v] of Object.entries(PRESETS[b.dataset.preset])) setSetting(k, v);
+  for (const o of $$('[data-preset]')) o.classList.toggle('chosen', o === b);
+  $('#welPresetNote').textContent = (b.dataset.preset === 'box' ? 'Box preset' : 'Hooking preset') +
+    ' applied — it takes effect in the game right away. You can fine-tune it on the In-game text page.';
+});
+for (const a of $$('[data-go]')) a.addEventListener('click', () => showPage(a.dataset.go));
+
+// ------------------------------------------------------------------ automation page: route log
+
+on.routes = list => {
+  const box = $('#routeList');
+  box.innerHTML = '';
+  if (!list || !list.length) { box.innerHTML = '<div class="route-empty">No runs logged yet.</div>'; return; }
+  for (const r of list.slice().reverse()) {
+    const row = document.createElement('div');
+    row.className = 'route-row' + (r.finished ? ' done' : '');
+    row.innerHTML = `<b>Run ${r.n}</b><span class="picks">${esc(r.picks)}</span><span class="state">${r.finished ? 'reached the end' : 'stopped'}${r.date ? ' · ' + esc(r.date) : ''}</span>`;
+    box.appendChild(row);
+  }
+};
+
+// ------------------------------------------------------------------ in-game page: character names
+
+const names = $('#names');
+let namesFile = null;
+on.names = d => {
+  if (document.activeElement !== names || namesFile !== d.for) names.value = d.text || '';
+  namesFile = d.for;
+  names.disabled = !d.enabled;
+  const pill = $('#namesFor');
+  pill.textContent = d.enabled ? 'for ' + d.for : 'no game selected';
+  pill.dataset.kind = d.enabled ? 'file' : 'idle';
+};
+names.addEventListener('input', debounce(() => send('names.set', { text: names.value }), 250));
+names.addEventListener('focus', () => send('notes.focus', { on: true }));
+names.addEventListener('blur', () => { send('names.set', { text: names.value }); send('notes.focus', { on: false }); });
 
 // ------------------------------------------------------------------ translator page: notes
 
@@ -929,7 +1005,7 @@ const Hooks = {
     r.el.classList.toggle('on', !!d.selected);
     r.el.innerHTML =
       `<span class="check">${icon('check')}</span>` +
-      `<span class="h-name" title="${esc(d.name)}">${esc(d.name)}</span>` +
+      `<span class="h-name" title="${esc(d.name)}">${esc(d.name)}${d.kind ? `<span class="h-kind">${d.kind === 'names' ? 'name box' : 'static text'}</span>` : ''}</span>` +
       `<span><span class="tag" data-kind="${d.embeddable ? 'ok' : 'idle'}">${d.embeddable ? 'yes' : 'no'}</span></span>` +
       `<span class="h-count">${d.count}</span>` +
       `<span class="h-last${hide ? ' masked' : ''}" title="${hide ? '' : esc(d.last)}">${esc(hide ? HIDDEN : d.last)}</span>` +

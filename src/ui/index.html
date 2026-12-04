@@ -49,6 +49,40 @@
 
 <main class="content" id="content">
 
+  <!-- ============================================================ Welcome (shown once per launch) -->
+  <section class="page welcome" data-page="welcome">
+    <div class="page-scroll">
+      <div class="wel-hero wel-in" style="--i:0">
+        <h2>Welcome to VN Hook Translator</h2>
+        <p>Translate a visual novel while you play it. Here's how to get going.</p>
+      </div>
+
+      <div class="wel-steps">
+        <div class="wel-step wel-in" style="--i:1"><b>1</b><div><h3>Start your game</h3><p>Open the visual novel and get to a line of dialogue.</p></div></div>
+        <div class="wel-step wel-in" style="--i:2"><b>2</b><div><h3>Hook it</h3><p>On the <a data-go="live">Live</a> page, pick the game and press Hook game (Auto-hook does it by itself next time).</p></div></div>
+        <div class="wel-step wel-in" style="--i:3"><b>3</b><div><h3>Advance a line</h3><p>The dialogue thread is picked by itself; if nothing gets translated, tick it on <a data-go="hooks">Text hooks</a>.</p></div></div>
+        <div class="wel-step wel-in" style="--i:4"><b>4</b><div><h3>Pick a translator</h3><p>Claude is the default. Other AI models, DeepL, Google and Microsoft are on the <a data-go="engine">AI engine</a> page.</p></div></div>
+      </div>
+
+      <h3 class="wel-label wel-in" style="--i:5">Choose how translations show up</h3>
+      <div class="wel-presets">
+        <button class="wel-preset wel-in" style="--i:6" data-preset="box">
+          <span class="wel-preset-ico" data-icon="ingameO"></span>
+          <h3>Box preset</h3>
+          <p>The game keeps its own text and never waits. The translation appears in a box drawn right over the game's text box, with the speaker's name, blur behind it, the original line above, typing effect and smooth movement. Menus and choices are translated in the game.</p>
+          <span class="wel-preset-tag">Recommended · no lag</span>
+        </button>
+        <button class="wel-preset wel-in" style="--i:7" data-preset="hook">
+          <span class="wel-preset-ico" data-icon="hooksO"></span>
+          <h3>Hooking preset</h3>
+          <p>Every line is replaced with its translation inside the game itself, along with names, menus and choices. The game waits a moment on each new line until its translation arrives.</p>
+          <span class="wel-preset-tag">Replaces the game's text</span>
+        </button>
+      </div>
+      <p class="hint wel-in" style="--i:8" id="welPresetNote">You can change everything later on the In-game text page. This page goes away once you open another page.</p>
+    </div>
+  </section>
+
   <!-- ============================================================ Live -->
   <section class="page" data-page="live">
     <div class="page-scroll live-layout">
@@ -326,6 +360,10 @@
                 <div class="setting-text"><b>Wrap every</b><small>characters, so English words don't get split across lines (0 = let the game wrap)</small></div>
                 <div class="num" data-key="WrapChars" data-min="0" data-max="200" data-step="1"></div>
               </div>
+              <div class="setting" data-tip="Static text is text that isn't dialogue and never changes: game settings (like the text speed option), save and load panels, menus and buttons — and choices, when the game draws them with their own hook.&#10;&#10;On: the game's other replaceable text threads are hooked too, and their text is translated once, saved, and shown in the game from then on, in every mode (Overlay too). A choice waits a moment for its translation the first time; a big menu doesn't (its labels are translated in the background and show translated the next time). It never shows up as dialogue.&#10;Works where the hook can replace text in the game (threads with “yes” under In-game on the Text hooks page). Text drawn as pictures can't be hooked.">
+                <div class="setting-text"><b>Hook static text</b><small>static text is text that isn't dialogue and never changes, like game settings, save panels and menus</small></div>
+                <label class="switch"><input type="checkbox" data-key="StaticText"><i></i></label>
+              </div>
             </div>
           </div>
 
@@ -339,21 +377,33 @@
               <input class="input" data-key="OverlayFont" data-commit="change" placeholder="Segoe UI" spellcheck="false">
             </div>
             <div class="settings">
-              <div class="setting">
+              <div class="setting" data-tip="Watches the game while you read and learns where its dialogue appears (the part of the picture that changes with every new line), then puts the box right over the game's own text box.&#10;&#10;Needs a few lines to learn. The spot is remembered for this game.">
+                <div class="setting-text"><b>Find the text box automatically</b><small>puts the box over the game's own text box (learns from the first few lines)</small></div>
+                <label class="switch"><input type="checkbox" data-key="OverlayAutoPlace"><i></i></label>
+              </div>
+              <div class="auto-place" id="autoPlace">
+                <span class="auto-place-text" id="autoPlaceStatus"></span>
+                <button class="btn small" data-cmd="overlay.refind"><span data-icon="refresh"></span>Find again</button>
+              </div>
+              <div class="setting" data-manual-place>
                 <div class="setting-text"><b>Position</b><small>where the box sits on the game window</small></div>
                 <div class="select" data-key="OverlayPosition" data-source="overlayPositions"></div>
               </div>
-              <div class="setting">
+              <div class="setting" data-manual-place>
                 <div class="setting-text"><b>Distance from the edge</b><small>% of the game window's height</small></div>
                 <div class="num" data-key="OverlayOffset" data-min="0" data-max="45" data-step="1" data-unit="%"></div>
               </div>
-              <div class="setting">
+              <div class="setting" data-manual-place>
                 <div class="setting-text"><b>Width</b><small>% of the game window's width</small></div>
                 <div class="num" data-key="OverlayWidth" data-min="20" data-max="100" data-step="5" data-unit="%"></div>
               </div>
               <div class="setting">
                 <div class="setting-text"><b>Text size</b><small>grows and shrinks with the game window</small></div>
                 <div class="num" data-key="OverlayFontSize" data-min="8" data-max="96" data-step="1" data-unit="px"></div>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Text alignment</b><small>left lines up with the game's own text</small></div>
+                <div class="select" data-key="OverlayAlign" data-source="overlayAligns"></div>
               </div>
               <div class="setting">
                 <div class="setting-text"><b>Text colour</b></div>
@@ -363,6 +413,10 @@
                 <div class="setting-text"><b>Background</b><small>0 = no box, 1 = solid</small></div>
                 <div class="slider" data-key="OverlayBgOpacity" data-min="0" data-max="1" data-step="0.01"></div>
               </div>
+              <div class="setting" data-tip="Blurs the game behind the box, like frosted glass, so it blends in with the scene. Use a low Background value with it (around 0.2–0.4) so the blur shows through.&#10;&#10;Needs Windows' transparency effects to be on (Settings → Personalization → Colors).">
+                <div class="setting-text"><b>Blur behind the box</b><small>frosted glass instead of a plain fill</small></div>
+                <label class="switch"><input type="checkbox" data-key="OverlayBlur"><i></i></label>
+              </div>
               <div class="setting">
                 <div class="setting-text"><b>Text outline</b><small>keeps the text readable on bright scenes</small></div>
                 <label class="switch"><input type="checkbox" data-key="OverlayOutline"><i></i></label>
@@ -370,6 +424,14 @@
               <div class="setting">
                 <div class="setting-text"><b>Show the original too</b><small>the Japanese line, smaller, above the translation</small></div>
                 <label class="switch"><input type="checkbox" data-key="OverlayShowOriginal"><i></i></label>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Text speed</b><small>how fast the translation types itself out, in characters per second (0 = all at once)</small></div>
+                <div class="num" data-key="OverlayTextSpeed" data-min="0" data-max="300" data-step="10" data-unit="/s"></div>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Animate box bounding</b><small>the box glides and resizes to its new place instead of snapping</small></div>
+                <label class="switch"><input type="checkbox" data-key="OverlayAnimate"><i></i></label>
               </div>
             </div>
           </div>
@@ -398,6 +460,23 @@
                 <label class="switch"><input type="checkbox" data-key="PauseWhileCtrl"><i></i></label>
               </div>
             </div>
+          </div>
+
+          <div class="card names-card">
+            <div class="card-head">
+              <span class="head-ico" data-icon="chat"></span>
+              <h2>Character names</h2>
+              <span class="tag" id="namesFor" data-kind="idle">no game selected</span>
+            </div>
+            <div class="settings">
+              <div class="setting" data-tip="The game's name box usually comes from its own text thread: tick it on the Text hooks page.&#10;&#10;On: a line that is only a name from this list is swapped for the English name straight away, in every mode — even in Overlay mode or with “Change text in game” off, so names read in English while the dialogue stays as it is.&#10;Off: names are replaced only when the game's text is replaced too.">
+                <div class="setting-text"><b>Replace names in the game</b><small>the name box shows the English name right away, in every mode</small></div>
+                <label class="switch"><input type="checkbox" data-key="ReplaceNames"><i></i></label>
+              </div>
+            </div>
+            <textarea class="input names selectable" id="names" spellcheck="false" placeholder="愛実 = Aimi&#10;真奈美 = Manami&#10;神崎 = Kanzaki&#10;？？？ = ???"></textarea>
+            <p class="hint">One name per line: Japanese = English (several spellings: 愛実, あいみ = Aimi). Names in this list never need a request, and the translator always spells them this way in the dialogue too. Saved with this game's translation file.</p>
+            <p class="hint">Where the hook can replace the name box, the English name goes straight into the game. In Overlay mode with “Find the text box automatically”, a small box with the English name covers the game's name box (names not in the list are translated once and remembered).</p>
           </div>
 
         </div>
@@ -492,6 +571,10 @@
               <div class="setting-text"><b>Collect pace</b><small>collect mode: pause between clicks</small></div>
               <div class="num" data-key="AutoCollectDelaySec" data-min="0.03" data-max="5" data-step="0.05" data-dec="2" data-unit="s"></div>
             </div>
+            <div class="setting" data-tip="Collect mode only. Instead of clicking through each line, Left Ctrl is held down so the game skips through everything by itself (much faster). At a choice it lets go, clicks an option and carries on.&#10;&#10;Keys only reach the window in front: keep the game in front while it runs. Ctrl is let go the moment another window is in front, so typing elsewhere is safe.">
+              <div class="setting-text"><b>Use LCTRL instead</b><small>Assumes the game uses LCTRL to skip, may not work depending on the game</small></div>
+              <label class="switch"><input type="checkbox" data-key="AutoUseCtrl"><i></i></label>
+            </div>
             <div class="setting">
               <div class="setting-text"><b>Lines per request</b><small>collect mode: batch size for the translation at the end</small></div>
               <div class="num" data-key="AutoBatchSize" data-min="5" data-max="100" data-step="5"></div>
@@ -539,7 +622,7 @@
               <div class="num" data-key="AutoEndAfterSec" data-min="30" data-max="3600" data-step="30" data-unit="s"></div>
             </div>
             <div class="setting">
-              <div class="setting-text"><b>At choices pick</b><small>one run follows one route — run again with another pick for other routes</small></div>
+              <div class="setting-text"><b>At choices pick</b><small>options are found in the picture (up to 5, numbered top to bottom); “a new route each run” takes a route no run has taken yet</small></div>
               <div class="select" data-key="AutoChoice" data-source="choices"></div>
             </div>
             <div class="setting">
@@ -547,6 +630,16 @@
               <label class="switch"><input type="checkbox" data-key="AutoWaitForLimit"><i></i></label>
             </div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="head-ico" data-icon="clock"></span>
+            <h2>Route log</h2>
+            <button class="btn small push" data-cmd="routes.clear"><span data-icon="trash"></span>Clear</button>
+          </div>
+          <div class="route-list" id="routeList"></div>
+          <p class="hint">Every run logs the option it picked at each choice, e.g. 1 → 3 → 1. With “a new route each run”, the next run picks differently (2 → 3 → 1, then 2 → 1 → 3 …) until every route has been played to the end. Start each run from the same place (for example a new game) so the choices line up.</p>
         </div>
 
         <div class="card">

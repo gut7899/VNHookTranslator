@@ -29,7 +29,16 @@ namespace VNHook
         [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
         [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
 
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+
         sealed class Tracked { public string Text; public int Retries; }
+
+        readonly CtrlHold ctrl = new CtrlHold();
+        RouteRun run;   // this run's picks at choices (the route log)
+        bool waitingForFront;
+
+        /// <summary>Areas of the game window to ignore when looking for a choice menu (the dialogue and name boxes).</summary>
+        public Func<System.Drawing.RectangleF?[]> Exclusions;
 
         readonly HookSession session;
         readonly TranslationService translator;
@@ -208,6 +217,7 @@ namespace VNHook
             translatingPhase = false;
             resumeAt = null;
             StartedAt = DateTime.Now;
+            run = translateOnly || mode == AutoMode.Silent ? null : new RouteRun { Date = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) };
             cts = new CancellationTokenSource();
             playCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
             Running = true;
@@ -353,6 +363,63 @@ namespace VNHook
             return true;
         }
 
+        /// <summary>
+        /// A choice menu (probably) blocks the game: finds its options in the picture and clicks one, picked by the
+        /// "At choices pick" setting (with the route log in "a new route each run" mode). True when the game moved on.
+        /// </summary>
+        async Task<bool> HandleChoice(IntPtr hwnd, int before, AppSettings s, CancellationToken ct)
+        {
+            int waitMs = mode == AutoMode.Collect ? 900 : 1500;
+            List<System.Drawing.RectangleF> opts;
+            try { opts = ChoiceDetector.FindInWindow(hwnd, Exclusions?.Invoke() ?? new System.Drawing.RectangleF?[0]); }
+            catch { opts = new List<System.Drawing.RectangleF>(); }
+            if (opts.Count >= 2)
+            {
+                int n = opts.Count, first = PickOption(s.AutoChoice, n);
+                foreach (int o in new[] { first }.Concat(Enumerable.Range(1, n).Where(i => i != first)))
+                {
+                    if (ct.IsCancellationRequested || paused) return false;
+                    var r = opts[o - 1];
+                    Click(hwnd, r.X + r.Width / 2, r.Y + r.Height / 2);
+                    if (await WaitForNewLine(before, waitMs, ct))
+                    {
+                        Choices++;
+                        var p = translator.Project;
+                        if (run != null && p != null) p.AddPick(run, o, n);
+                        Log?.Invoke("Choice with " + n + " options: picked option " + o + (run != null ? " — route so far: " + run.Describe() : "") + ".");
+                        return true;
+                    }
+                }
+                return false;
+            }
+            // No menu found in the picture: try the usual places.
+            foreach (var fy in ChoiceOrder(s.AutoChoice))
+            {
+                if (ct.IsCancellationRequested || paused) break;
+                Click(hwnd, 0.5, fy);
+                if (await WaitForNewLine(before, waitMs, ct))
+                {
+                    Choices++;
+                    Log?.Invoke("Looked like a choice — clicked the option at " + (int)(fy * 100) + "% of the screen height.");
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        int PickOption(int choiceMode, int n)
+        {
+            switch (choiceMode)
+            {
+                case 1: return n;
+                case 2: return rng.Next(1, n + 1);
+                case 3:
+                    var p = translator.Project;
+                    return p == null || run == null ? 1 : RoutePlanner.Choose(p.Routes, run.Picks.ToList(), n);
+                default: return 1;
+            }
+        }
+
         IEnumerable<double> ChoiceOrder(int choiceMode)
         {
             var ys = new List<double> { 0.28, 0.36, 0.44, 0.52, 0.60, 0.68 };
@@ -475,31 +542,43 @@ namespace VNHook
                     }
                     try { Changed?.Invoke(); } catch { }
 
-                    // 2. Advance.
-                    double delay = mode == AutoMode.Collect ? s.AutoCollectDelaySec : s.AutoDelaySec;
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Max(0.03, delay)), ct);
+                    // 2. Advance: hold Left Ctrl (the usual skip key), or click.
+                    bool useCtrl = mode == AutoMode.Collect && s.AutoUseCtrl;
                     int before = Counter;
-                    Click(hwnd, s.AutoClickX, s.AutoClickY);
-                    int wait = mode == AutoMode.Collect ? 600 : mode == AutoMode.ReadOnly ? 1000 : 1500;
-                    if (await WaitForNewLine(before, wait, ct)) { misses = 0; lastProgress = DateTime.Now; continue; }
+                    if (useCtrl)
+                    {
+                        if (!ctrl.Holding)
+                        {
+                            SetForegroundWindow(hwnd);   // keys only reach the window in front
+                            ctrl.Hold(hwnd);
+                            Log?.Invoke("Holding Left Ctrl to skip through the game. It's let go whenever the game isn't the window in front.");
+                        }
+                        if (await WaitForNewLine(before, ctrl.GameInFront ? 2500 : 1000, ct)) { misses = 0; lastProgress = DateTime.Now; continue; }
+                        if (!ctrl.GameInFront)
+                        {
+                            // Keys only reach the window in front: wait (Ctrl is let go meanwhile).
+                            if (!waitingForFront) { waitingForFront = true; Log?.Invoke("Left Ctrl is let go while the game isn't the window in front — click the game to carry on skipping."); }
+                            lastProgress = DateTime.Now;
+                            continue;
+                        }
+                        waitingForFront = false;
+                    }
+                    else
+                    {
+                        if (ctrl.Holding) ctrl.Release();
+                        double delay = mode == AutoMode.Collect ? s.AutoCollectDelaySec : s.AutoDelaySec;
+                        await Task.Delay(TimeSpan.FromSeconds(Math.Max(0.03, delay)), ct);
+                        Click(hwnd, s.AutoClickX, s.AutoClickY);
+                        int wait = mode == AutoMode.Collect ? 600 : mode == AutoMode.ReadOnly ? 1000 : 1500;
+                        if (await WaitForNewLine(before, wait, ct)) { misses = 0; lastProgress = DateTime.Now; continue; }
+                    }
 
                     // No new line: the click may only have finished the typing animation, or a transition / choice is showing.
                     misses++;
-                    if (misses >= 3)
+                    if (misses >= (useCtrl ? 2 : 3))
                     {
-                        foreach (var fy in ChoiceOrder(s.AutoChoice))
-                        {
-                            if (ct.IsCancellationRequested || paused) break;
-                            Click(hwnd, 0.5, fy);
-                            if (await WaitForNewLine(before, mode == AutoMode.Collect ? 900 : 1500, ct))
-                            {
-                                Choices++;
-                                misses = 0;
-                                lastProgress = DateTime.Now;
-                                Log?.Invoke("Looked like a choice — clicked the option at " + (int)(fy * 100) + "% of the screen height.");
-                                break;
-                            }
-                        }
+                        ctrl.Release();   // skipping stops at choices: click instead
+                        if (await HandleChoice(hwnd, before, s, ct)) { misses = 0; lastProgress = DateTime.Now; }
                     }
                     if (misses > 0 && (DateTime.Now - lastProgress).TotalSeconds >= Math.Max(30, s.AutoEndAfterSec))
                         return "Finished — no new text for " + Math.Max(30, s.AutoEndAfterSec) + " s, so this looks like the end.";
@@ -689,6 +768,15 @@ namespace VNHook
             catch (Exception ex) { endReason = "Stopped because of an error: " + ex.Message; }
             finally
             {
+                ctrl.Release();
+                var proj = translator.Project;
+                if (run != null && proj != null && run.Picks.Count > 0)
+                {
+                    proj.EndRun(run, endReason.StartsWith("Finished", StringComparison.Ordinal) ||
+                                     endReason.IndexOf("Finished —", StringComparison.Ordinal) >= 0);
+                    Log?.Invoke("Route log: this run picked " + run.Describe() + (run.Finished ? " and reached the end." : " (stopped before the end)."));
+                }
+                run = null;
                 translator.KeepQueue = false;
                 session.AutomationActive = false;
                 session.ReadOnlyAutomation = false;

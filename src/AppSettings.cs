@@ -54,13 +54,24 @@ namespace VNHook
         public double OverlayBgOpacity = 0.6;
         public bool OverlayShowOriginal = false;
         public bool OverlayOutline = true;
+        public bool OverlayAutoPlace = true;  // find the game's own text box and sit on it
+        public bool OverlayBlur = false;      // blur the game behind the box (frosted glass) instead of a plain fill
+        public int OverlayAlign = 0;          // 0 left, 1 centre, 2 right
+        public double OverlayTextSpeed = 0;   // characters per second the translation types out at (0 = all at once)
+        public bool OverlayAnimate = true;    // the box glides and resizes to its new place instead of snapping
+
+        // Character names (the list itself is saved per game in the translation file)
+        public bool ReplaceNames = true;      // name-box lines are swapped for the English name in every mode
+
+        // Static text (menus, settings, save panels: text that isn't dialogue and never changes)
+        public bool StaticText = false;       // translate it (in the game where the hook can replace it); off = leave it alone
 
         /// <summary>Overlay mode: the game keeps its own text and never waits; the translation is drawn over it.</summary>
         public bool OverlayMode => DisplayMode == 4;
 
         // Automation
         public double AutoDelaySec = 0.3;
-        public int AutoChoice = 0;            // 0 top option, 1 bottom option, 2 random
+        public int AutoChoice = 0;            // 0 top option, 1 bottom option, 2 random, 3 a new route each run (route log)
         public int AutoEndAfterSec = 180;
         public bool AutoWaitForLimit = true;
         public string AutoSavePath = "";
@@ -69,6 +80,7 @@ namespace VNHook
         public int AutoMode = 2;              // 0 in-game (game waits), 1 read-only background, 2 collect first, translate at the end, 3 read silently (you play)
         public double AutoCollectDelaySec = 0.15;
         public int AutoBatchSize = 40;
+        public bool AutoUseCtrl = false;      // collect mode: hold Left Ctrl (the usual skip key) instead of clicking
 
         // Behaviour
         public bool AutoAttach = true;
@@ -137,7 +149,9 @@ namespace VNHook
         public EmbedOptions ToEmbedOptions() => new EmbedOptions
         {
             TimeoutMs = (int)Math.Round(EmbedWaitSec * 1000),
-            DisplayMode = DisplayMode == 4 ? 3 : DisplayMode,   // overlay: the game shows its original text
+            // Overlay: the game keeps its own text (dialogue is answered with "", which shows the original), but
+            // "translation only" lets names from the name list still replace the game's name box.
+            DisplayMode = DisplayMode == 4 ? 0 : DisplayMode,
             FontName = GameFont ?? "",
             ScaleFont = ScaleFont,
             FontScale = FontScale,

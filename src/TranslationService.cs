@@ -160,6 +160,14 @@ namespace VNHook
             string key = TranslationProject.Normalize(text);
             if (key.Length == 0 || project == null) return Done(TranslateOutcome.None);
 
+            // A line that is only a character name from the player's list: answered from the list, no request.
+            string name;
+            if (project.NameList.TryNameLine(text, out name))
+            {
+                RememberRecent(text, name); // tells the AI who speaks next
+                return Done(new TranslateOutcome { Ok = true, Translation = name });
+            }
+
             var live = new LiveLine { Origin = origin, Original = text };
             string cached;
             if (project.TryGet(text, out cached))
@@ -189,6 +197,68 @@ namespace VNHook
             var context = RecentContext(s.ContextLines);
             RememberRecent(text, "");
             return Enqueue(text, key, project, live, context, s);
+        }
+
+        /// <summary>
+        /// Static text (a menu label, a setting…): translated in the background without being shown as dialogue or
+        /// used as context. The result lands in the translation file, so the game shows it the next time it draws it.
+        /// </summary>
+        public void RequestStatic(string text)
+        {
+            var project = Project;
+            string key = TranslationProject.Normalize(text);
+            if (key.Length == 0 || project == null || !settings().UseClaude) return;
+            string cached;
+            if (project.TryGet(text, out cached)) return;
+            bool start;
+            lock (staticPending)
+            {
+                if (!staticPending.Add(text)) return;
+                start = !staticFlushing;
+                staticFlushing = true;
+            }
+            // A menu shows many labels at once: gather them for a moment and translate them in one request.
+            if (start) Task.Delay(500).ContinueWith(_ => FlushStatic());
+        }
+
+        /// <summary>A label the game is waiting for (a choice, a menu item): translated right away, without dialogue context.</summary>
+        public Task<TranslateOutcome> TranslateLabel(string text)
+        {
+            var project = Project;
+            string key = TranslationProject.Normalize(text);
+            if (key.Length == 0 || project == null) return Done(TranslateOutcome.None);
+            string cached;
+            if (project.TryGet(text, out cached)) return Done(new TranslateOutcome { Ok = true, Translation = cached });
+            lock (gate)
+            {
+                Job existing;
+                if (inflight.TryGetValue(key, out existing)) return existing.Tcs.Task;
+            }
+            var live = new LiveLine { Origin = "static", Original = text };
+            return Enqueue(text, key, project, live, new List<KeyValuePair<string, string>>(), settings());
+        }
+
+        readonly HashSet<string> staticPending = new HashSet<string>(StringComparer.Ordinal);
+        bool staticFlushing;
+
+        void FlushStatic()
+        {
+            while (true)
+            {
+                List<string> batch;
+                lock (staticPending)
+                {
+                    batch = staticPending.Take(40).ToList();
+                    foreach (var b in batch) staticPending.Remove(b);
+                    if (batch.Count == 0) { staticFlushing = false; return; }
+                }
+                try
+                {
+                    var res = TranslateBatch(batch, null);
+                    if (res.Lines.Count == 0) Log?.Invoke("Static text could not be translated: " + res.Error);
+                }
+                catch (Exception ex) { Log?.Invoke("Static text could not be translated: " + ex.Message); }
+            }
         }
 
         /// <summary>Re-translate a line from the translation file (ignores the existing translation).</summary>
@@ -272,6 +342,7 @@ namespace VNHook
         LineResult TranslateLine(EngineKind engine, AppSettings s, TranslationProject project, string text, List<KeyValuePair<string, string>> context)
         {
             var lr = new LineResult();
+            var names = project?.NameList ?? NameList.Empty;
             try
             {
                 int timeoutMs = Math.Max(10, s.RequestTimeoutSec) * 1000;
@@ -294,8 +365,9 @@ namespace VNHook
                 }
                 else
                 {
-                    string ctx = engine == EngineKind.DeepL && context != null ? string.Join("\n", context.Select(c => c.Key)) : null;
-                    lr.Translation = Engines.Machine(engine, s, new[] { text }, ctx, timeoutMs)[0];
+                    // Machine translators can't take instructions: put the English names in before sending.
+                    string ctx = engine == EngineKind.DeepL && context != null ? string.Join("\n", context.Select(c => names.ReplaceIn(c.Key))) : null;
+                    lr.Translation = Engines.Machine(engine, s, new[] { names.ReplaceIn(text) }, ctx, timeoutMs)[0];
                     lr.By = Engines.ShortName(engine);
                     if (lr.Translation.Length == 0) { lr.Translation = null; lr.Error = "empty translation"; }
                     return lr;
@@ -314,7 +386,7 @@ namespace VNHook
                     lr.Error = "translation changed markup";
                     return lr;
                 }
-                lr.Translation = tl;
+                lr.Translation = names.ReplaceIn(tl); // a name the AI left in Japanese
                 lr.By = model;
                 return lr;
             }
@@ -434,6 +506,9 @@ namespace VNHook
 
         public void ClearRecent() { lock (gate) recent.Clear(); }
 
+        /// <summary>A name-box line answered from the name list: kept as context so the AI knows who is speaking.</summary>
+        public void NoteName(string original, string name) => RememberRecent(original, name ?? "");
+
         // ------------------------------------------------------------------ collect mode / batches
 
         public sealed class BatchResult
@@ -492,13 +567,14 @@ namespace VNHook
         BatchResult BatchWith(EngineKind engine, AppSettings s, TranslationProject project, IList<string> originals, List<KeyValuePair<string, string>> context)
         {
             var res = new BatchResult();
+            var names = project.NameList;
             try
             {
                 int timeoutMs = (Math.Max(60, s.RequestTimeoutSec) + originals.Count * 3) * 1000;
                 if (Engines.IsMachine(engine))
                 {
-                    string ctx = engine == EngineKind.DeepL && context != null ? string.Join("\n", context.Select(c => c.Key)) : null;
-                    var tls = Engines.Machine(engine, s, originals, ctx, timeoutMs);
+                    string ctx = engine == EngineKind.DeepL && context != null ? string.Join("\n", context.Select(c => names.ReplaceIn(c.Key))) : null;
+                    var tls = Engines.Machine(engine, s, originals.Select(names.ReplaceIn).ToList(), ctx, timeoutMs);
                     for (int i = 0; i < tls.Count; i++)
                     {
                         if (tls[i].Length == 0) continue;
@@ -551,7 +627,7 @@ namespace VNHook
                     if (!int.TryParse(m.Groups[1].Value, out n) || n < 1 || n > originals.Count) continue;
                     string tl = m.Groups[2].Value.Trim();
                     if (tl.Length == 0 || !MarkupPreserved(originals[n - 1], tl)) continue;
-                    res.Lines[n - 1] = tl;
+                    res.Lines[n - 1] = names.ReplaceIn(tl);
                 }
                 string by = model + " (batch)";
                 foreach (var kv in res.Lines.OrderBy(k => k.Key))
@@ -611,6 +687,13 @@ namespace VNHook
                 sb.AppendLine();
                 sb.AppendLine("Notes from the player about this game (characters, names, glossary, preferences). Follow them; they take priority over the style rules above:");
                 sb.AppendLine(ctx.Trim());
+            }
+            var nl = p?.NameList;
+            if (nl != null && !nl.IsEmpty)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Character names. Always write them exactly like this:");
+                sb.AppendLine(nl.PromptBlock());
             }
             return sb.ToString();
         }

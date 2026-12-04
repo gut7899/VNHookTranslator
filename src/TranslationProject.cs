@@ -37,7 +37,10 @@ namespace VNHook
         readonly List<LineEntry> lines = new List<LineEntry>();
         readonly Dictionary<string, LineEntry> index = new Dictionary<string, LineEntry>(StringComparer.Ordinal);
         readonly List<SavedHook> hooks = new List<SavedHook>();
+        readonly List<RouteRun> routes = new List<RouteRun>();   // automation's route log (not exported)
         string context = "";
+        string names = "";
+        NameList nameList = NameList.Empty;
 
         public string FilePath = "";
         public string GameTitle = "";
@@ -57,7 +60,54 @@ namespace VNHook
             set { lock (sync) { value = value ?? ""; if (context == value) return; context = value; Version++; } }
         }
 
+        /// <summary>The character names as the player typed them ("Japanese = English" lines).</summary>
+        public string Names
+        {
+            get { lock (sync) return names; }
+            set { lock (sync) { value = value ?? ""; if (names == value) return; names = value; nameList = NameList.Parse(value); Version++; } }
+        }
+
+        /// <summary>The character names, parsed.</summary>
+        public NameList NameList { get { lock (sync) return nameList; } }
+
+        /// <summary>Where the game draws its text (fractions of the window: x,y,w,h), as found last time. Not exported.</summary>
+        public string TextBoxArea
+        {
+            get { lock (sync) return textBoxArea; }
+            set { lock (sync) { value = value ?? ""; if (textBoxArea == value) return; textBoxArea = value; Version++; } }
+        }
+        string textBoxArea = "";
+
         public List<SavedHook> Hooks { get { lock (sync) return hooks.ToList(); } }
+
+        /// <summary>Automation runs: which option was picked at each choice. Copies, safe to read anywhere.</summary>
+        public List<RouteRun> Routes
+        {
+            get
+            {
+                lock (sync)
+                    return routes.Select(r =>
+                    {
+                        var c = new RouteRun { Finished = r.Finished, Date = r.Date };
+                        c.Picks.AddRange(r.Picks.Select(p => new[] { p[0], p[1] }));
+                        return c;
+                    }).ToList();
+            }
+        }
+
+        public void AddRun(RouteRun run) { lock (sync) { if (!routes.Contains(run)) { routes.Add(run); Version++; } } }
+
+        public void AddPick(RouteRun run, int option, int count)
+        {
+            lock (sync) { run.Picks.Add(new[] { option, count }); if (!routes.Contains(run)) routes.Add(run); Version++; }
+        }
+
+        public void EndRun(RouteRun run, bool finished)
+        {
+            lock (sync) { run.Finished = finished; if (!routes.Contains(run)) routes.Add(run); Version++; }
+        }
+
+        public void ClearRoutes() { lock (sync) { if (routes.Count == 0) return; routes.Clear(); Version++; } }
 
         public static string Normalize(string s)
         {
@@ -203,6 +253,13 @@ namespace VNHook
             p.GameTitle = game.Str("title", "");
             p.GameExe = game.Str("exe", "");
             p.context = d.Str("context", "");
+            p.names = d.Str("names", "");
+            p.nameList = NameList.Parse(p.names);
+            p.TextBoxArea = d.Str("textBoxArea", "");
+            var routeList = d.Arr("routes");
+            if (routeList != null)
+                foreach (var o in routeList.OfType<Dictionary<string, object>>())
+                    p.routes.Add(RouteRun.Parse(o.Str("picks", ""), o.Bool("finished", false), o.Str("date", "")));
 
             var hookList = d.Arr("hooks");
             if (hookList != null)
@@ -268,6 +325,13 @@ namespace VNHook
                         { "lines", (long)lines.Count },
                     };
                 d["context"] = context ?? "";
+                d["names"] = names ?? "";
+                if (modelNote == null && !string.IsNullOrEmpty(TextBoxArea)) d["textBoxArea"] = TextBoxArea;
+                if (modelNote == null && routes.Count > 0)
+                    d["routes"] = routes.Select(r => (object)new Dictionary<string, object>
+                    {
+                        { "picks", r.PicksText() }, { "finished", r.Finished }, { "date", r.Date ?? "" },
+                    }).ToList();
                 d["hooks"] = hooks.Select(h => (object)new Dictionary<string, object>
                 {
                     { "code", h.Code }, { "ctx", "0x" + h.Ctx.ToString("X") }, { "ctx2", "0x" + h.Ctx2.ToString("X") },
@@ -332,6 +396,7 @@ namespace VNHook
             lock (sync)
             {
                 if (string.IsNullOrWhiteSpace(context) && !string.IsNullOrWhiteSpace(other.Context)) { context = other.Context; Version++; }
+                if (string.IsNullOrWhiteSpace(names) && !string.IsNullOrWhiteSpace(other.Names)) { names = other.Names; nameList = NameList.Parse(names); Version++; }
                 if (hooks.Count == 0 && other.Hooks.Count > 0) { hooks.AddRange(other.Hooks); Version++; }
                 if (string.IsNullOrEmpty(GameTitle)) GameTitle = other.GameTitle;
                 if (string.IsNullOrEmpty(GameExe)) GameExe = other.GameExe;
