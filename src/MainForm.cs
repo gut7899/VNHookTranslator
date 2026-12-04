@@ -12,7 +12,7 @@ namespace VNHook
 {
     public sealed partial class MainForm : Form
     {
-        const string Version = "1.1";
+        const string Version = "1.0.2";
         static readonly string[] Models = { "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2" };
         static readonly string[] Efforts = { "default", "low", "medium", "high", "xhigh", "max" };
         static readonly string[] DisplayModes = { "Translation only", "Original + translation", "Translation + original", "Original only (no replacement)", "Overlay (drawn over the game window)" };
@@ -127,6 +127,7 @@ namespace VNHook
                 InitWebView();
                 RefreshGames(true);
                 CheckLoginAsync();
+                CheckForUpdate();
             };
             FormClosing += OnClosing;
         }
@@ -613,6 +614,21 @@ namespace VNHook
             SendRoutes();
             SendRowsVersion();
             UpdateState();
+        }
+
+        // A newer release on GitHub: offer to download it, install it and restart.
+        async void CheckForUpdate()
+        {
+            await Task.Delay(4000);
+            var rel = await Updater.CheckAsync(Version);
+            if (rel == null || closing) return;
+            AppendLog("A new version is available: " + rel.Tag + " (you have " + Version + ").");
+            if (await Ask("Update available", "VN Hook Translator " + rel.Tag + " is out (you have " + Version + ").\r\n\r\nDownload it from GitHub, install it and restart now? Your settings and translations are kept.", "question", "Update and restart", "Later") != 0) return;
+            AppendLog("Downloading " + rel.Tag + "…");
+            string err = await Updater.PrepareAsync(rel);
+            if (err != null) { Info("The update couldn't be downloaded:\r\n" + err, "warn"); return; }
+            closeConfirmed = true;
+            Close();   // the update script waits for this, copies the new files and starts the new version
         }
 
         void SaveProject()

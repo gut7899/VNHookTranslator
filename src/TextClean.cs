@@ -64,6 +64,14 @@ namespace VNHook
             return s;
         }
 
+        /// <summary>Has kana or kanji: Japanese text worth translating ("No.16No.13…" isn't).</summary>
+        public static bool HasJapanese(string s)
+        {
+            foreach (char c in s ?? "")
+                if ((c >= '぀' && c <= 'ヿ') || (c >= '一' && c <= '鿿') || (c >= '㐀' && c <= '䶿') || (c >= 'ｦ' && c <= 'ﾝ')) return true;
+            return false;
+        }
+
         const string SentenceMarks = "。、，．！？!?「」『』（）()…‥―～〜：:；;\"“”";
 
         /// <summary>Looks like a character name: short, no sentence punctuation, has letters/kana/kanji.</summary>

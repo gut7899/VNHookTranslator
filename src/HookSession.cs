@@ -88,7 +88,7 @@ namespace VNHook
             List<RecentOutput> items;
             lock (recent) items = recent.Where(r => !r.Name && (DateTime.Now - r.At).TotalSeconds < 20).ToList();
             var separate = SeparateChoiceTexts(items, count);
-            if (separate != null) return separate;
+            if (separate != null && FitsWidths(separate, widths)) return separate;
 
             // Hooks often send all the options in one go (勇気を出して…臨む今日はやめておく). Japanese characters are all
             // about as wide, so the options' widths on screen tell where one ends and the next begins.
@@ -102,6 +102,23 @@ namespace VNHook
                 if (parts != null) return parts;
             }
             return null;
+        }
+
+        // Separate texts must look like the options on screen: none holding another (the hook may also send all of
+        // them joined), and each about as long as its option is wide (Japanese characters are all about as wide).
+        static bool FitsWidths(List<string> texts, IList<float> widths)
+        {
+            for (int i = 0; i < texts.Count; i++)
+                for (int j = 0; j < texts.Count; j++)
+                    if (i != j && TranslationProject.Normalize(texts[i]).Contains(TranslationProject.Normalize(texts[j]))) return false;
+            if (widths == null || widths.Count != texts.Count) return true;
+            float perChar = widths.Sum() / Math.Max(1, texts.Sum(t => t.Length));
+            for (int i = 0; i < texts.Count; i++)
+            {
+                float expected = texts[i].Length * perChar;
+                if (expected < widths[i] * 0.7f || expected > widths[i] * 1.4f) return false;
+            }
+            return true;
         }
 
         static List<string> SplitByWidths(string text, IList<float> widths)
@@ -411,6 +428,7 @@ namespace VNHook
 
             // Embeddable threads are answered through OnEmbedRequested. Others are translated for this window only.
             if (t.Selected && !t.Embeddable && IsNameLine(text)) return; // a name from the player's list: nothing to translate
+            if (!TextClean.HasJapanese(text)) return;                    // track numbers, symbols… nothing to translate
             if (t.Selected && !t.Embeddable && !SkippingWithCtrl())
             {
                 if (!(AutomationActive && CollectOnly)) translator.Request(text, "window");
@@ -456,20 +474,23 @@ namespace VNHook
         void OnEmbedRequested(string text, ThreadParam tp)
         {
             HookThread thread;
+            bool labelThread = false;
             lock (sync) threads.TryGetValue(tp, out thread);
             if (thread != null)
             {
                 Remember(thread, text, false);
+                labelThread = thread.SendsLabels;   // decided by what it sent before (a long menu text mustn't tip it)
                 thread.EmbedSeen++;
-                if (!TextClean.LooksStatic(text)) thread.EmbedDialogue++;
+                if (!TextClean.LooksStatic(text) && TextClean.HasJapanese(text)) thread.EmbedDialogue++;
             }
 
             // Labels — choices drawn by their own hook, menus, settings, save panels: translated in the game in every
             // mode (Overlay included), never shown as dialogue. A label that was translated before shows at once; a new
             // one waits for its translation (a choice menu pauses a moment the first time), but only for a few labels
             // at a time, so a big menu is never held up: the rest are translated in the background for next time.
-            bool labels = thread != null && TextClean.LooksStatic(text) &&
-                          ((thread.StaticEmbed && !thread.Selected) || (thread.Selected && thread.SendsLabels));
+            // A thread that sends labels sends only labels (a music room's track list too), however long the text.
+            bool labels = thread != null && TextClean.HasJapanese(text) &&
+                          ((thread.StaticEmbed && !thread.Selected) || (thread.Selected && (labelThread || (thread.EmbedSeen == 1 && TextClean.LooksStatic(text)))));
             if (labels)
             {
                 bool on = settings().StaticText || thread.Selected;
@@ -517,6 +538,13 @@ namespace VNHook
                     try { luna.SubmitEmbed(tp, text, name); }
                     catch (Exception ex) { Log?.Invoke("Could not hand the name to the game: " + ex.Message); }
                 });
+                return;
+            }
+
+            // Not Japanese at all (track numbers, file names, symbols): not a line to translate or show.
+            if (!TextClean.HasJapanese(text))
+            {
+                System.Threading.Tasks.Task.Run(() => { try { luna.SubmitEmbed(tp, text, ""); } catch { } });
                 return;
             }
 

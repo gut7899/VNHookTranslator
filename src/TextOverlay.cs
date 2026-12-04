@@ -65,6 +65,7 @@ namespace VNHook
         {
             public int Width, Height;
             public float Radius, Size;
+            public bool Label;   // covers the game's own text exactly (name box, choice): always opaque enough to hide it
             public readonly List<Tuple<GraphicsPath, Color, bool>> Items = new List<Tuple<GraphicsPath, Color, bool>>();   // path, colour, types out
             public RectangleF[] Chars = new RectangleF[0];
             public void Dispose() { foreach (var i in Items) i.Item1.Dispose(); }
@@ -317,9 +318,13 @@ namespace VNHook
         Rectangle LabelGoal(AppSettings s, RectangleF a, int gw, int gh)
         {
             int padX = Math.Max(4, (int)(gw * 0.008f)), padY = Math.Max(2, (int)(gh * 0.006f));
-            int x = Math.Max(0, (int)(a.Left * gw) - padX), y = Math.Max(0, (int)(a.Top * gh) - padY);
-            int w = Math.Min(gw - x, (int)(a.Width * gw) + padX * 2), h = Math.Min(gh - y, (int)(a.Height * gh) + padY * 2);
-            w = Math.Max(24, w); h = Math.Max(16, h);
+            int y = Math.Max(0, (int)(a.Top * gh) - padY);
+            int h = Math.Max(16, Math.Min(gh - y, (int)(a.Height * gh) + padY * 2));
+            // As wide as the translation needs at full size (English runs longer than the Japanese it covers),
+            // centred on the game's text, at most three quarters of the window; only then is the text made smaller.
+            int w = Math.Max(24, (int)(a.Width * gw) + padX * 2);
+            w = Math.Max(w, Math.Min((int)(gw * 0.75f), LabelWidth(s, h, gh)));
+            int x = Math.Max(0, Math.Min(gw - w, (int)((a.Left + a.Width / 2) * gw) - w / 2));
             string key = string.Join("\u0001", "l", translation, w, h, gh, s.OverlayFontSize, s.OverlayFont, s.OverlayColor,
                                      s.OverlayBgOpacity, s.OverlayOutline, s.OverlayBlur);
             if (key != layoutKey || layout == null)
@@ -330,6 +335,24 @@ namespace VNHook
             }
             return new Rectangle(x, y, w, h);
         }
+
+        // The label's width with its text on one line at full size.
+        int LabelWidth(AppSettings s, int height, int gameHeight)
+        {
+            float scale = Math.Max(0.5f, gameHeight / 720f);
+            float size = LabelSize(s, height, scale);
+            using (var family = Family(s))
+            using (var fmt = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap })
+            using (var p = new GraphicsPath())
+            {
+                var style = family.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Regular;
+                p.AddString(translation, family, (int)style, size, new PointF(0, 0), fmt);
+                return (int)Math.Ceiling(p.GetBounds().Width + Math.Max(4, height * 0.18f) * 2 + size * 0.8f);
+            }
+        }
+
+        // As big as the dialogue text, but never much taller than the game's own text there.
+        static float LabelSize(AppSettings s, int height, float scale) => Math.Min((float)Clamp(s.OverlayFontSize, 8, 96) * scale, height * 0.85f);
 
         bool blurOn;
 
@@ -576,9 +599,9 @@ namespace VNHook
         {
             float scale = Math.Max(0.5f, gameHeight / 720f);
             // As big as the dialogue text, but never taller than the game's own box allows.
-            float size = Math.Min((float)Clamp(s.OverlayFontSize, 8, 96) * scale, height * 0.62f);
+            float size = LabelSize(s, height, scale);
             var color = Colors[Math.Max(0, Math.Min(Colors.Length - 1, s.OverlayColor))];
-            var lay = new BoxLayout { Width = width, Height = height, Radius = Math.Min(10 * scale, height / 2f) };
+            var lay = new BoxLayout { Width = width, Height = height, Radius = Math.Min(10 * scale, height / 2f), Label = true };
             using (var family = Family(s))
             using (var fmt = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap })
             {
@@ -612,7 +635,7 @@ namespace VNHook
             var bmp = new Bitmap(Math.Max(1, width), Math.Max(1, height), PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
-                PaintBox(g, s, width, height, Math.Min(lay.Radius, height / 2f));
+                PaintBox(g, s, width, height, Math.Min(lay.Radius, height / 2f), lay.Label ? 0.85 : 0);
                 g.SetClip(new Rectangle(0, 0, width, height));   // while gliding the text keeps its place; the box crops it
                 foreach (var it in lay.Items)
                 {
@@ -633,13 +656,13 @@ namespace VNHook
             return bmp;
         }
 
-        static void PaintBox(Graphics g, AppSettings s, int width, int height, float radius)
+        static void PaintBox(Graphics g, AppSettings s, int width, int height, float radius, double minOpacity = 0)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.Clear(Color.Transparent);
-            int a = (int)Math.Round(Clamp(s.OverlayBgOpacity, 0, 1) * 255);
+            int a = (int)Math.Round(Clamp(Math.Max(minOpacity, s.OverlayBgOpacity), 0, 1) * 255);
             // With blur, Windows draws the blurred area with its own fixed (8 px) corners: match them.
             if (s.OverlayBlur) radius = 8f;
             if (a > 0 && width > 1 && height > 1)
