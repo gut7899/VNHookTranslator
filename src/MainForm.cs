@@ -12,7 +12,7 @@ namespace VNHook
 {
     public sealed partial class MainForm : Form
     {
-        const string Version = "1.0.2";
+        const string Version = "1.0.4";
         static readonly string[] Models = { "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2" };
         static readonly string[] Efforts = { "default", "low", "medium", "high", "xhigh", "max" };
         static readonly string[] DisplayModes = { "Translation only", "Original + translation", "Translation + original", "Original only (no replacement)", "Overlay (drawn over the game window)" };
@@ -25,7 +25,7 @@ namespace VNHook
         };
         static readonly string[] AutoChoices = { "the top option", "the bottom option", "a random option", "a new route each run (logged)" };
         // --tab=N keeps the numbering of the old tab strip.
-        static readonly string[] Pages = { "live", "engine", "translator", "ingame", "translations", "hooks", "log", "automation" };
+        static readonly string[] Pages = { "live", "engine", "translator", "ingame", "translations", "hooks", "log", "automation", "learn" };
 
         readonly AppSettings S;
         readonly LunaHost luna = new LunaHost();
@@ -170,6 +170,7 @@ namespace VNHook
             SendNotes();
             SendOverlayStatus();
             SendRoutes();
+            SendLearnInfo();
             Send("threadsReset", session.Threads().Select(ThreadDict).Cast<object>().ToList());
             Send("liveReset", liveOrder.Select(LiveDict).Cast<object>().ToList());
             Send("logReset", logLines.Cast<object>().ToList());
@@ -247,6 +248,21 @@ namespace VNHook
                 case "auto.mute": muteOn = d.Bool("on", false); ApplyMute(); UpdateAutomationUi(); break;
                 case "auto.hide": hideOn = d.Bool("on", false); ApplyHide(); break;
 
+                case "learn.analyze": LearnAnalyze(id, d); break;
+                case "learn.explain": LearnExplain(id, d); break;
+                case "debug.shot":     // testing: the overlay box and the word card as drawn, saved to <path>-box.png / -card.png
+                {
+                    string path = d.Str("path") ?? "";
+                    var saved = new List<object>();
+                    try { if (path.Length > 0 && textOverlay != null && !textOverlay.IsDisposed && textOverlay.SaveFrame(path + "-box.png")) saved.Add("box"); } catch (Exception ex) { saved.Add("box error: " + ex.Message); }
+                    try { if (path.Length > 0 && wordCard != null && !wordCard.IsDisposed && wordCard.SaveFrame(path + "-card.png")) saved.Add("card"); } catch (Exception ex) { saved.Add("card error: " + ex.Message); }
+                    Reply(id, saved);
+                    break;
+                }
+                case "debug.cursor":   // testing: where the overlay takes the mouse to be (no x: the real mouse again)
+                    TextOverlay.FakeCursor = d.ContainsKey("x") ? new Point((int)d.Num("x", 0), (int)d.Num("y", 0)) : (Point?)null;
+                    break;
+
                 case "log.clear": logLines.Clear(); Send("logReset", new List<object>()); break;
                 case "uiError": AppendLog("Interface error: " + d.Str("text")); break;
             }
@@ -271,7 +287,8 @@ namespace VNHook
             "OverlayPosition", "OverlayOffset", "OverlayWidth", "OverlayFontSize", "OverlayFont", "OverlayColor", "OverlayBgOpacity",
             "OverlayShowOriginal", "OverlayOutline", "OverlayAutoPlace", "OverlayBlur", "ReplaceNames", "OverlayAlign",
             "OverlayTextSpeed", "OverlayAnimate",
-            "StaticText", "AutoUseCtrl",
+            "AutoUseCtrl",
+            "LearnFurigana", "LearnColors", "LearnMeanings", "LearnAuto", "LearnHideTl", "LearnInGame",
         };
 
         static readonly Dictionary<string, double[]> Limits = new Dictionary<string, double[]>
@@ -330,6 +347,7 @@ namespace VNHook
                 case "Model": case "Effort": case "TargetLanguage": case "UseClaude":
                 case "Engine": case "FallbackEngine":
                     prewarmPending = true;   // the warm Claude process is restarted a moment after typing stops
+                    if (key == "Engine" || key == "FallbackEngine") SendLearnInfo();
                     break;
                 case "LlmUrl": case "LlmKey": case "LlmModel":
                     StoreLlmProfile();
@@ -349,11 +367,6 @@ namespace VNHook
                     nameTag?.ReloadSettings();
                     foreach (var c in choiceLabels) c?.ReloadSettings();
                     break;
-                case "StaticText":
-                    session.ApplyStaticText();
-                    AppendLog(S.StaticText ? "Static text (menus, settings, save panels) is translated now, wherever the hook can replace text in the game."
-                                           : "Static text is left as it is.");
-                    break;
                 case "OverlayAutoPlace":
                     UpdateTextOverlay();
                     if (textOverlay != null && !textOverlay.IsDisposed) textOverlay.ReloadSettings();
@@ -370,6 +383,11 @@ namespace VNHook
                     break;
                 case "AutoAttach":
                     UpdateState();
+                    break;
+                case "LearnFurigana": case "LearnColors": case "LearnHideTl": case "LearnInGame": case "LearnMeanings":
+                    if (textOverlay != null && !textOverlay.IsDisposed) textOverlay.ReloadSettings();
+                    if (!S.LearnInGame) wordCard?.HideCard();
+                    else if (cardIndex >= 0) ShowCard();
                     break;
                 case "HideDimness":
                     if (overlay != null && !overlay.IsDisposed) overlay.Dimness = S.HideDimness;
@@ -937,7 +955,7 @@ namespace VNHook
         {
             ["key"] = ThreadKey(t), ["name"] = t.Name ?? "", ["code"] = t.Code ?? "", ["embeddable"] = t.Embeddable,
             ["selected"] = t.Selected, ["count"] = t.Count, ["last"] = TranslationService.OneLine(t.LastText ?? ""),
-            ["kind"] = t.IsNameThread ? "names" : t.StaticEmbed ? "static" : "",
+            ["kind"] = t.IsNameThread ? "names" : "",
         };
 
         // Text threads can fire many times a second (some hooks fire every frame). Updates are collected here and sent
@@ -1155,6 +1173,7 @@ namespace VNHook
             }
             else overlay?.Stop();
             if (textOverlay != null && !textOverlay.IsDisposed) textOverlay.Hidden = hideOn;
+            if (hideOn) wordCard?.HideCard();
             if (nameTag != null) nameTag.Hidden = hideOn;
             foreach (var c in choiceLabels) if (c != null) c.Hidden = hideOn;
             Send("spoiler", hideOn);
@@ -1254,6 +1273,7 @@ namespace VNHook
                 textOverlay = new TextOverlay(() => overlayGameHwnd, () => S, () => finder?.Found, false,
                                               () => finder?.CurrentText,
                                               () => S.OverlayAutoPlace && finder != null && (finder.GameTextHidden || ChoicesShown));
+                textOverlay.WordHover += OnOverlayWord;
                 if (current != null && (current.Origin == "game" || current.Origin == "window"))
                     textOverlay.SetLine(current.Original, current.Failed ? "" : current.Translation);
             }
@@ -1443,6 +1463,7 @@ namespace VNHook
             }
             try { overlay?.Close(); } catch { }
             try { textOverlay?.Close(); } catch { }
+            try { wordCard?.Close(); } catch { }
             try { nameTag?.Close(); foreach (var c in choiceLabels) c?.Close(); } catch { }
             try { var f = finder; finder = null; f?.Dispose(); } catch { }
             try { session.Detach(); } catch { }

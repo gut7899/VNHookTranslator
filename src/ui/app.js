@@ -118,6 +118,7 @@ on.win = d => document.body.classList.toggle('maximized', !!d.max);
 // page, label, line under the page title
 const NAV = [
   ['live', 'Live', 'the line on screen and everything read so far'],
+  ['learn', 'Learning', 'read the Japanese: readings, word types and meanings'],
   ['engine', 'AI engine', 'who translates, and what takes over when it fails'],
   ['translator', 'Translator', 'language, context and notes for this game'],
   ['ingame', 'In-game text', 'how translations appear inside the game'],
@@ -203,6 +204,8 @@ function showPage(name) {
   title.classList.remove('swap'); void title.offsetWidth; title.classList.add('swap');
   if (name === 'translations') Rows.shown();
   if (name === 'log') Log.toBottom();
+  if (name === 'learn') Learn.render();
+  else Learn.hidePop(true);
   updateFades();
 }
 
@@ -506,6 +509,8 @@ function afterSetting(keys) {
     for (const c of $$('[data-overlay-card]')) c.classList.toggle('shown', s.DisplayMode === 4);
   }
   if (keys.includes('OverlayAutoPlace')) updateAutoPlace();
+  if (keys.some(k => k.startsWith('Learn'))) Learn.applySettings();
+  if (keys.some(k => k === 'LearnInGame' || k === 'DisplayMode')) $('#learnModeNote').hidden = !(s.LearnInGame && s.DisplayMode !== 4);
   if (keys.includes('LlmPreset')) {
     const p = (app.lists.presets || []).find(p => p.name === s.LlmPreset);
     app.preset.setValue(s.LlmPreset);
@@ -686,8 +691,8 @@ const Live = {
   repaint() { for (const r of this.rows.values()) this.paint(r); this.renderCurrent(false); },
 };
 
-on.live = d => Live.upsert(d, !Live.rows.has(d.id));
-on.liveReset = list => Live.reset(list || []);
+on.live = d => { Live.upsert(d, !Live.rows.has(d.id)); Learn.note(d); };
+on.liveReset = list => { Live.reset(list || []); Learn.reset(list || []); };
 
 // ------------------------------------------------------------------ engine page
 
@@ -732,13 +737,24 @@ const PRESETS = {
   box: {
     DisplayMode: 4, OverlayAutoPlace: true, OverlayAnimate: true, OverlayBlur: true, OverlayBgOpacity: 0,
     OverlayShowOriginal: true, OverlayOutline: true, OverlayAlign: 0, OverlayTextSpeed: 60, OverlayFontSize: 30,
-    OverlayColor: 1, ReplaceNames: true, StaticText: true,
+    OverlayColor: 1, ReplaceNames: true,
   },
   // every piece of text replaced inside the game itself
-  hook: { DisplayMode: 0, ReplaceInGame: true, ReplaceNames: true, StaticText: true },
+  hook: { DisplayMode: 0, ReplaceInGame: true, ReplaceNames: true },
 };
-for (const b of $$('[data-preset]')) b.addEventListener('click', () => {
+const welLearn = $('#welLearn');
+bind('LearnInGame', { set: v => { welLearn.checked = !!v; } });
+welLearn.addEventListener('change', () => {
+  // once the box preset is applied, the switch turns learning mode in the game on and off straight away
+  if ($('[data-preset="box"]').classList.contains('chosen')) setSetting('LearnInGame', welLearn.checked);
+});
+for (const b of $$('[data-preset]')) b.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target === b) { e.preventDefault(); b.click(); }
+});
+for (const b of $$('[data-preset]')) b.addEventListener('click', e => {
+  if (e.target.closest('.wel-learn')) return;
   for (const [k, v] of Object.entries(PRESETS[b.dataset.preset])) setSetting(k, v);
+  if (b.dataset.preset === 'box') setSetting('LearnInGame', welLearn.checked);
   for (const o of $$('[data-preset]')) o.classList.toggle('chosen', o === b);
   $('#welPresetNote').textContent = (b.dataset.preset === 'box' ? 'Box preset' : 'Hooking preset') +
     ' applied — it takes effect in the game right away. You can fine-tune it on the In-game text page.';
@@ -1005,7 +1021,7 @@ const Hooks = {
     r.el.classList.toggle('on', !!d.selected);
     r.el.innerHTML =
       `<span class="check">${icon('check')}</span>` +
-      `<span class="h-name" title="${esc(d.name)}">${esc(d.name)}${d.kind ? `<span class="h-kind">${d.kind === 'names' ? 'name box' : 'static text'}</span>` : ''}</span>` +
+      `<span class="h-name" title="${esc(d.name)}">${esc(d.name)}${d.kind ? `<span class="h-kind">name box</span>` : ''}</span>` +
       `<span><span class="tag" data-kind="${d.embeddable ? 'ok' : 'idle'}">${d.embeddable ? 'yes' : 'no'}</span></span>` +
       `<span class="h-count">${d.count}</span>` +
       `<span class="h-last${hide ? ' masked' : ''}" title="${hide ? '' : esc(d.last)}">${esc(hide ? HIDDEN : d.last)}</span>` +
@@ -1065,7 +1081,394 @@ on.spoiler = onOff => {
   Rows.closeEditor(false);
   Rows.render();
   Rows.updateSel();
+  Learn.repaint();
 };
+
+// ------------------------------------------------------------------ learning page
+
+// word types, in the order of the colour legend
+const WORD_KINDS = [
+  ['noun', 'Noun'], ['name', 'Name'], ['pron', 'Pronoun'], ['verb', 'Verb'], ['adj', 'い-adjective'], ['adjn', 'な-adjective'],
+  ['adv', 'Adverb'], ['part', 'Particle'], ['aux', 'Auxiliary'], ['conj', 'Conjunction'], ['sym', 'Punctuation'],
+];
+
+// What each word type is, for the colour key and the word card's type line.
+const KIND_HELP = {
+  noun: ['Noun', 'A person, place, thing or idea. Particles after it show its role in the sentence (が, を, に…).', '先生 teacher · 学校 school · 気持ち feeling'],
+  num: ['Number', 'A number or a counting word. Usually followed by a counter (人 people, 回 times, 度 times).', '一 one · 三人 three people · 何度 how many times'],
+  prefix: ['Prefix', 'Goes in front of a word and adds to it: politeness, negation…', 'お茶 (polite お) · 不安 (un- 不) · 大好き (very 大)'],
+  suffix: ['Suffix', 'Goes after a word: name endings, "during", "-ish", counters and more.', '真奈美さん · 授業中 during class · 日本的 Japanese-style'],
+  name: ['Name', 'A proper noun: a person, a place or a group. Read the way it sounds.', '真奈美 Manami · 神崎 Kanzaki · 東京 Tokyo'],
+  pron: ['Pronoun', 'Stands in for a person or thing.', '私 I · あなた you · 彼女 she · これ this · ここ here'],
+  verb: ['Verb', 'An action or a state. Its ending changes (conjugates) for past, negative, polite, て-form and so on; the card shows the dictionary form.', '食べる eat · 行く go · いる be (living things) · する do'],
+  adj: ['い-adjective', 'Describes something and ends in い in the dictionary form. It conjugates like a verb.', '優しい kind → 優しかった was kind → 優しくない isn’t kind'],
+  prenoun: ['Pre-noun adjective', 'Only ever comes straight before a noun, and never changes.', 'この this · その that · あの that over there · 大きな big'],
+  adjn: ['な-adjective', 'Describes something. Takes な before a noun and だ / です at the end of a sentence. Also called an adjectival noun.', '静かな部屋 a quiet room · 好きだ (I) like it · 大丈夫 all right'],
+  adv: ['Adverb', 'Says how, when or how much.', 'ゆっくり slowly · とても very · もう already · ボーッと absent-mindedly'],
+  part: ['Particle', 'A short word right after another word that shows what that word does in the sentence, or sets the tone at the end.', 'は topic · が subject · を object · に to / at · の ’s · か question'],
+  aux: ['Auxiliary', 'Endings added to verbs, adjectives and nouns for tense, politeness, negation and mood.', 'た past · ます polite · ない not · です / だ is · たい want to'],
+  conj: ['Conjunction', 'Links sentences or ideas. Interjections (ああ, ええ, ねえ) share this colour.', 'でも but · だから so · そして and then · けれど however'],
+  interj: ['Interjection', 'An exclamation or a reply that stands on its own.', 'ああ ah · ええ yes · ねえ hey · えっ huh?'],
+  sym: ['Punctuation', 'Japanese punctuation marks.', '、 comma · 。 full stop · 「」 speech quotes · 『』 quotes in quotes, titles · … pause'],
+  other: ['Other', 'A word the dictionary doesn’t give a usual type to.', ''],
+};
+// More precise help for the types the word card names (the text after the dot).
+const POS_HELP = {
+  'Particle · case (marks the word’s role)': 'Case particles say what the word before them does: が subject, を object, に target / time / place, で place of an action / by means of, へ direction, と with / quoting, から from, まで until, の of / ’s.',
+  'Particle · topic / emphasis': 'は marks the topic (“as for…”), も means “also / even”, こそ stresses the word before it, しか means “only” (with a negative verb).',
+  'Particle · adverbial (only, about, even…)': 'Adds a nuance to the word before it: だけ only, ばかり nothing but, くらい about, まで even, など and so on, か after a question word (何か something).',
+  'Particle · joins clauses': 'Joins two parts of a sentence: て and / then, が and けど but, から and ので because, ば and たら if, のに even though, ながら while.',
+  'Particle · sentence ending (tone)': 'Ends the sentence and sets its tone: か question, ね “right? / isn’t it”, よ “I’m telling you”, な thinking aloud or “don’t”, の soft question or explanation; わ, ぞ, ぜ give a character their voice.',
+  'Particle · turns a phrase into a noun': 'の after a phrase turns it into a noun: “the one that…”, “the fact that…”.',
+  'Noun · takes する (verb noun)': 'Becomes a verb with する after it: 勉強 study → 勉強する to study.',
+  'Noun · can be a な-adjective': 'A noun that can also describe things with な: 自由 freedom → 自由な free.',
+  'Noun · can be an adverb': 'A time or amount word that can be used on its own as an adverb: 今日 today, 全部 all, 少し a little.',
+  'Noun · counter': 'Counts things, after a number: 人 people, 回 / 度 times, 本 long things, 枚 flat things.',
+  'Name · given name': 'A first name. Japanese puts it after the family name: 神崎真奈美 = Manami Kanzaki.',
+  'Name · family name': 'A surname. Japanese puts it before the given name, and people often call each other by it (with さん).',
+  'Verb · can be a helper verb': 'A verb that can also follow another verb’s て-form as a helper: ている is doing / has done, てくれる does for me, てしまう ends up / completely, てみる tries.',
+  'い-adjective · can be a helper': 'An い-adjective that can also follow other words as a helper: ない not, ほしい want (someone) to, いい good / may.',
+  'Auxiliary (tense, politeness, negation…)': 'た past, ます polite, ない / ん not, です / だ is, たい want to, う / よう let’s / probably, られる can / is done, させる make / let.',
+  'な-adjective · auxiliary stem': 'The start of an ending like ようだ / そうだ: “seems”, “looks like”, “I heard that”.',
+  'Pre-noun adjective (always before a noun)': KIND_HELP.prenoun[1],
+};
+function kindHelp(kind, pos) {
+  const k = KIND_HELP[kind] || KIND_HELP.other;
+  return { title: pos || k[0], text: (pos && POS_HELP[pos]) || k[1], examples: k[2], kind };
+}
+
+const Learn = {
+  info: { dict: true, dictError: '', ai: false, engine: '' },
+  entries: new Map(),     // live line id -> {id, o, t, status, failed, el}
+  order: [],              // ids, oldest first
+  cache: new Map(),       // original text -> {words, meanings, pending, error, failedAt, loading}
+  currentId: 0,
+  shownCurrent: null,     // what the On screen card shows now (id + text)
+  revealed: new Set(),    // ids whose hidden translation was clicked open
+  MAX: 40,
+  page: $('.page[data-page="learn"]'),
+  pop: $('#wordPop'),
+  hover: null,            // {el, text, i}
+  showTimer: 0, hideTimer: 0,
+
+  // ---- lines from the Live list (dialogue only)
+  alias: new Map(),       // live id of a repeat -> the line it repeats
+  note(d) {
+    if (d.origin !== 'game' && d.origin !== 'window') return;
+    let e = this.entries.get(this.alias.get(d.id) || d.id);
+    if (!e) {
+      // games often send the same line again (redraws, the backlog): it stays one line here
+      const norm = t => String(t || '').replace(/\s+/g, '');
+      const last = this.entries.get(this.order[this.order.length - 1]);
+      if (last && norm(last.o) === norm(d.o)) {
+        e = last;
+        this.alias.set(d.id, last.id);
+        if (this.alias.size > 300) this.alias.delete(this.alias.keys().next().value);
+      } else {
+        e = { id: d.id, o: d.o, t: '', el: null };
+        this.entries.set(d.id, e);
+        this.order.push(d.id);
+        while (this.order.length > this.MAX) {
+          const old = this.entries.get(this.order.shift());
+          if (old) { if (old.el) old.el.remove(); this.entries.delete(old.id); }
+        }
+      }
+    }
+    if (e.id === d.id || d.t) { e.t = d.t || ''; e.status = d.status || ''; e.failed = !!d.failed; }
+    if (d.current && this.currentId !== e.id) {
+      this.currentId = e.id;
+      const s = app.settings;
+      if (s.LearnAuto && s.LearnMeanings && this.info.ai && !app.spoiler) this.explain(d.o);
+    }
+    if (app.page === 'learn') this.render();
+  },
+  reset(list) {
+    for (const e of this.entries.values()) if (e.el) e.el.remove();
+    this.entries.clear(); this.alias.clear(); this.order = []; this.currentId = 0; this.shownCurrent = null;
+    for (const d of list) this.note(d);
+    this.render();
+  },
+
+  // ---- analysis (readings and word types) and meanings, both kept per line text
+  entry(text) {
+    let c = this.cache.get(text);
+    if (!c) {
+      c = { words: null, meanings: {}, pending: false, error: '', failedAt: 0, loading: null };
+      this.cache.set(text, c);
+      if (this.cache.size > 300) this.cache.delete(this.cache.keys().next().value);
+    }
+    return c;
+  },
+  analyze(text) {
+    const c = this.entry(text);
+    if (c.words) return Promise.resolve(c);
+    if (!c.loading) c.loading = request('learn.analyze', { text }).then(r => {
+      c.loading = null;
+      if (r && r.ok) { c.words = r.words || []; Object.assign(c.meanings, r.meanings || {}); }
+      else c.error = (r && r.error) || 'could not read the line';
+      return c;
+    });
+    return c.loading;
+  },
+  explain(text) {
+    const c = this.entry(text);
+    if (c.pending || c.done || !this.info.ai || !app.settings.LearnMeanings) return;
+    if (c.error && Date.now() - c.failedAt < 8000) return;
+    c.pending = true; c.error = '';
+    request('learn.explain', { text }).then(r => {
+      c.pending = false;
+      if (r && r.ok) { Object.assign(c.meanings, r.meanings || {}); c.done = true; }
+      else { c.error = (r && r.error) || 'no answer'; c.failedAt = Date.now(); }
+      if (this.hover && this.hover.text === text) this.paintPop();
+    });
+  },
+
+  // ---- drawing
+  wordsHtml(words) {
+    let h = '';
+    words.forEach((w, i) => {
+      if (w.br) { h += '<br>'; return; }
+      if (w.lead) h += esc(w.lead);
+      if (w.c === 'space' || !w.s) { h += esc(w.s || ''); return; }
+      const inner = w.f ? w.f.map(([x, r]) => r ? `<ruby>${esc(x)}<rt>${esc(r)}</rt></ruby>` : esc(x)).join('') : esc(w.s);
+      h += `<span class="w k-${w.c}" data-i="${i}">${inner}</span>`;
+    });
+    return h;
+  },
+  fillLine(el, text) {
+    el.dataset.text = text;
+    if (app.spoiler) { el.innerHTML = `<span class="masked">${HIDDEN}</span>`; return; }
+    const c = this.cache.get(text);
+    if (c && c.words) { el.innerHTML = this.wordsHtml(c.words); return; }
+    el.textContent = text;
+    this.analyze(text).then(c2 => {
+      if (el.dataset.text === text && !app.spoiler && c2.words) el.innerHTML = this.wordsHtml(c2.words);
+    });
+  },
+  fillTl(el, e) {
+    const hide = app.settings.LearnHideTl && !this.revealed.has(e.id) && !!e.t;
+    el.classList.toggle('veiled', hide);
+    el.dataset.id = e.id;
+    if (app.spoiler) el.innerHTML = e.t ? `<span class="masked">${HIDDEN}</span>` : '';
+    else if (e.t) el.textContent = e.t;
+    else el.innerHTML = `<span class="placeholder">${esc(e.failed ? e.status : e.status ? '(' + e.status + ')' : '')}</span>`;
+  },
+  render() {
+    if (app.page !== 'learn') return;
+    // On screen
+    const cur = this.entries.get(this.currentId);
+    const lineEl = $('#learnCurrent'), tlEl = $('#learnCurrentTl');
+    if (cur) {
+      const key = cur.id + '\u0001' + cur.o + (app.spoiler ? '\u0001H' : '');
+      if (this.shownCurrent !== key) {
+        this.shownCurrent = key;
+        if (this.hover && lineEl.contains(this.hover.el)) this.hidePop(true);
+        this.fillLine(lineEl, cur.o);
+        for (const p of [lineEl, tlEl]) { p.classList.remove('swap'); void p.offsetWidth; p.classList.add('swap'); }
+      }
+      this.fillTl(tlEl, cur);
+    }
+    // Earlier lines, newest first
+    const list = $('#learnList');
+    const ids = this.order.filter(id => id !== this.currentId).reverse();
+    let prev = null;
+    for (const id of ids) {
+      const e = this.entries.get(id);
+      if (!e.el) {
+        e.el = document.createElement('div');
+        e.el.className = 'learn-row';
+        e.el.innerHTML = '<div class="learn-line"></div><div class="learn-tl small"></div>';
+        e.shown = null;
+      }
+      const key = e.o + (app.spoiler ? '\u0001H' : '');
+      if (e.shown !== key) { e.shown = key; this.fillLine(e.el.firstChild, e.o); }
+      this.fillTl(e.el.lastChild, e);
+      const want = prev ? prev.nextSibling : list.firstChild;
+      if (want !== e.el) list.insertBefore(e.el, want);
+      prev = e.el;
+    }
+    // an entry that just became the current line leaves the list
+    const cur2 = this.entries.get(this.currentId);
+    if (cur2 && cur2.el) { cur2.el.remove(); cur2.el = null; }
+    $('#learnEmpty').hidden = ids.length > 0;
+    $('#learnCount').textContent = ids.length ? ids.length + (ids.length === 1 ? ' line' : ' lines') : '';
+    updateFades();
+  },
+  repaint() {
+    this.shownCurrent = null;
+    for (const e of this.entries.values()) e.shown = null;
+    this.hidePop(true);
+    this.render();
+  },
+  applySettings() {
+    const s = app.settings;
+    this.page.classList.toggle('no-furigana', s.LearnFurigana === false);
+    this.page.classList.toggle('no-colors', s.LearnColors === false);
+    this.updateInfo();
+    if (app.page === 'learn') this.render();
+  },
+  updateInfo() {
+    const i = this.info, s = app.settings, st = $('#learnState');
+    st.hidden = false;
+    if (!i.dict) { st.dataset.kind = 'bad'; st.textContent = 'dictionary missing'; }
+    else if (!s.LearnMeanings) { st.dataset.kind = 'idle'; st.textContent = 'readings only'; }
+    else if (!i.ai) { st.dataset.kind = 'warn'; st.textContent = 'meanings need an AI model'; }
+    else { st.dataset.kind = 'ok'; st.textContent = 'meanings by ' + i.engine; }
+    $('#learnInfo').textContent = !i.dict
+      ? 'The UniDic dictionary couldn’t be opened (' + i.dictError + '). It belongs in the unidic folder next to the program: download the app again to get it back.'
+      : 'Readings and word types come from UniDic, a Japanese dictionary built into the app: they work offline and cost nothing. ' +
+        (i.ai ? 'Meanings are asked from ' + i.engine + ': one request per line, the first time you hover a word in it.'
+              : 'Word meanings need an AI model (Claude, or an AI model via API) as the engine or the fallback, on the AI engine page.');
+  },
+
+  // ---- the word card that follows the mouse
+  word(el) {
+    const line = el.closest('[data-text]');
+    if (!line) return null;
+    const c = this.cache.get(line.dataset.text);
+    const i = +el.dataset.i;
+    return c && c.words && c.words[i] ? { c, w: c.words[i], text: line.dataset.text, i } : null;
+  },
+  showPop(el) {
+    const x = this.word(el);
+    if (!x) return;
+    if (this.hover && this.hover.el !== el) this.hover.el.classList.remove('hot');
+    this.hover = { el, text: x.text, i: x.i };
+    el.classList.add('hot');
+    if (x.w.x && !(x.i in x.c.meanings)) this.explain(x.text);
+    this.paintPop();
+  },
+  paintPop() {
+    const h = this.hover;
+    if (!h) return;
+    const x = this.word(h.el);
+    if (!x) { this.hidePop(true); return; }
+    const { c, w, i } = x, s = app.settings;
+    const kindName = (WORD_KINDS.find(k => k[0] === w.c) || [])[1];
+    let mean = '';
+    if (w.x && s.LearnMeanings) {
+      if (i in c.meanings) mean = `<div class="wp-mean">${esc(c.meanings[i])}</div>`;
+      else if (!this.info.ai) mean = `<div class="wp-mean off">Meanings need an AI model — Claude or an AI model via API, on the AI engine page.</div>`;
+      else if (c.pending) mean = `<div class="wp-mean wait"><span class="wp-dots"><i></i><i></i><i></i></span>Asking ${esc(this.info.engine)} what the words mean…</div>`;
+      else if (c.error) mean = `<div class="wp-mean off">Couldn’t look it up: ${esc(c.error)}</div>`;
+      else if (c.done) mean = `<div class="wp-mean off">No meaning came back for this word.</div>`;
+    }
+    const base = w.b ? `<div class="wp-base">Dictionary form <b>${esc(w.b)}</b>${w.br2 ? `<span>${esc(w.br2)}</span>` : ''}</div>` : '';
+    const form = [w.form, w.type].filter(Boolean).join(' · ');
+    this.pop.innerHTML =
+      `<div class="wp-head"><span class="wp-word">${esc(w.s)}</span>${w.r ? `<span class="wp-read">${esc(w.r)}</span>` : ''}</div>` +
+      `<div class="wp-pos"><span class="wp-kind k-${w.c}" data-kind="${esc(w.c)}" data-pos="${esc(w.pos || '')}"><i></i>${esc(w.pos || kindName || 'Word')}</span></div>` +
+      (form ? `<div class="wp-form">${esc(form)}</div>` : '') + base + mean;
+    this.placePop();
+  },
+  // Below the word, or above it when there's no room below; never past the window's edges.
+  place(p, r, gap = 10) {
+    const w = p.offsetWidth, ht = p.offsetHeight, m = 8;
+    const roomBelow = innerHeight - m - (r.bottom + gap), roomAbove = r.top - gap - m;
+    const below = ht <= roomBelow || roomBelow >= roomAbove;
+    p.classList.toggle('up', !below);
+    let top = below ? r.bottom + gap : r.top - gap - ht;
+    top = clamp(top, m, Math.max(m, innerHeight - m - ht));
+    p.style.left = clamp(r.left + r.width / 2 - w / 2, m, Math.max(m, innerWidth - w - m)) + 'px';
+    p.style.top = top + 'px';
+  },
+  placePop() {
+    const h = this.hover;
+    if (!h || !h.el.isConnected) { this.hidePop(true); return; }
+    this.pop.classList.add('show');
+    this.place(this.pop, h.el.getBoundingClientRect());
+  },
+  hidePop(now) {
+    clearTimeout(this.showTimer);
+    clearTimeout(this.hideTimer);
+    if (this.hover) { this.hover.el.classList.remove('hot'); this.hover = null; }
+    this.pop.classList.remove('show');
+    this.hideKind(now);
+    if (now) this.pop.style.transition = 'none', void this.pop.offsetWidth, this.pop.style.transition = '';
+  },
+
+  // ---- what a word type means: for the type line in the word card and the colour key
+  kindPop: $('#kindPop'),
+  kindFor: null,
+  showKind(anchor, kind, pos, beside) {
+    const k = kindHelp(kind, pos), p = this.kindPop;
+    this.kindFor = anchor;
+    p.innerHTML = `<div class="kp-title"><span class="wp-kind k-${esc(k.kind)}"><i></i>${esc(k.title)}</span></div>` +
+      `<div class="kp-text">${esc(k.text)}</div>` + (k.examples ? `<div class="kp-ex">${esc(k.examples)}</div>` : '');
+    p.classList.add('show');
+    const r = anchor.getBoundingClientRect();
+    if (beside) {
+      // next to the word card, on whichever side has room; else under / over it
+      const card = this.pop.getBoundingClientRect(), w = p.offsetWidth, ht = p.offsetHeight, m = 8;
+      let left = card.right + 8;
+      if (left + w > innerWidth - m) left = card.left - 8 - w;
+      if (left < m) { this.place(p, card, 8); return; }
+      p.classList.remove('up');
+      p.style.left = left + 'px';
+      p.style.top = clamp(r.top - 12, m, Math.max(m, innerHeight - m - ht)) + 'px';
+    } else this.place(p, r, 8);
+  },
+  hideKind(now) {
+    this.kindFor = null;
+    this.kindPop.classList.remove('show');
+    if (now) this.kindPop.style.transition = 'none', void this.kindPop.offsetWidth, this.kindPop.style.transition = '';
+  },
+};
+
+(function learnPage() {
+  $('#learnLegend').innerHTML = WORD_KINDS.map(([k, label]) => `<span class="lg k-${k}" data-kind="${k}"><i></i>${esc(label)}</span>`).join('');
+  const page = Learn.page;
+  page.addEventListener('mouseover', e => {
+    const w = e.target.closest('.w');
+    if (!w || !page.contains(w)) return;
+    clearTimeout(Learn.hideTimer);
+    clearTimeout(Learn.showTimer);
+    if (Learn.hover) { Learn.showPop(w); return; }      // moving along the line: follow straight away
+    Learn.showTimer = setTimeout(() => Learn.showPop(w), 110);
+  });
+  page.addEventListener('mouseout', e => {
+    const w = e.target.closest('.w');
+    if (!w || (e.relatedTarget && w.contains(e.relatedTarget))) return;
+    clearTimeout(Learn.showTimer);
+    clearTimeout(Learn.hideTimer);
+    // a moment to move onto the card (its type line explains itself when hovered)
+    Learn.hideTimer = setTimeout(() => Learn.hidePop(), 220);
+  });
+  const pop = Learn.pop;
+  pop.addEventListener('mouseenter', () => clearTimeout(Learn.hideTimer));
+  pop.addEventListener('mouseleave', e => {
+    if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.w')) return;
+    clearTimeout(Learn.hideTimer);
+    Learn.hideTimer = setTimeout(() => Learn.hidePop(), 220);
+  });
+  pop.addEventListener('mouseover', e => {
+    const k = e.target.closest('.wp-kind');
+    if (k && Learn.kindFor !== k) Learn.showKind(k, k.dataset.kind, k.dataset.pos, true);
+  });
+  pop.addEventListener('mouseout', e => {
+    const k = e.target.closest('.wp-kind');
+    if (k && !(e.relatedTarget && k.contains(e.relatedTarget))) Learn.hideKind();
+  });
+  // the colour key: what each type is
+  const legend = $('#learnLegend');
+  legend.addEventListener('mouseover', e => {
+    const k = e.target.closest('.lg');
+    if (k && Learn.kindFor !== k) Learn.showKind(k, k.dataset.kind, '', false);
+  });
+  legend.addEventListener('mouseout', e => {
+    const k = e.target.closest('.lg');
+    if (k && !(e.relatedTarget && k.contains(e.relatedTarget))) Learn.hideKind();
+  });
+  page.addEventListener('click', e => {
+    const tl = e.target.closest('.learn-tl.veiled');
+    if (!tl) return;
+    Learn.revealed.add(+tl.dataset.id);
+    tl.classList.remove('veiled');
+  });
+  page.addEventListener('scroll', () => Learn.hidePop(true), true);
+})();
+
+on.learnInfo = d => { Learn.info = d; Learn.updateInfo(); if (app.page === 'learn') Learn.render(); };
 
 // ------------------------------------------------------------------ log
 
@@ -1180,7 +1583,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (Menu.cur && Menu.key(e)) { e.preventDefault(); return; }
-  if (e.ctrlKey && !e.altKey && e.key >= '1' && e.key <= '8') { e.preventDefault(); showPage(NAV[+e.key - 1][0]); }
+  if (e.ctrlKey && !e.altKey && e.key >= '1' && e.key <= '9') { e.preventDefault(); showPage(NAV[+e.key - 1][0]); }
   if (e.ctrlKey && e.key.toLowerCase() === 'f' && app.page === 'translations') { e.preventDefault(); $('#rowSearch').focus(); }
 });
 document.addEventListener('contextmenu', e => {

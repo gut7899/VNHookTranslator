@@ -4,6 +4,8 @@ Translates Japanese visual novels while you play. It hooks the game's text with 
 
 Enjoy.
 
+![The translation drawn in a box over the game](docs/images/overlay-box.png)
+
 ## Getting started
 
 1. Download `VNHookTranslator.zip` from [Releases](../../releases) and unzip it anywhere you can write to.
@@ -17,14 +19,40 @@ Your settings and translation files are kept in the `data` folder next to the ex
 ## Features
 
 ### Welcome
-- Shown when the app opens, with everything easing in: where to get started, and two presets. **Box preset** draws translations in a box over the game (the game never waits). **Hooking preset** replaces all the text inside the game. It goes away once you open any other page.
+
+![Welcome page with the Box and Hooking presets](docs/images/welcome.png)
+
+- Shown when the app opens, with everything easing in: where to get started, and two presets. **Box preset** draws translations in a box over the game (the game never waits). **Hooking preset** replaces all the text inside the game. The Box preset has an **Include learning mode** switch, which also turns on the Learning page's reading aids in the game. It goes away once you open any other page.
 
 ### Live
+
+![Live page: the line on screen and recent lines](docs/images/live.png)
+
 - Shows the line currently on screen and a list of recent lines with their status (translating, done, failed), original and translation.
 - **Hook game / Unhook**, and **Auto-hook**, which reattaches to the last game when it starts.
 - Quick switch for **Change text in game**.
 
+### Learning
+
+![Learning page: furigana, word colours, a word card and the explanation of its type](docs/images/learning.png)
+
+- Read the Japanese yourself. The line on screen and the lines before it are split into words, with **furigana** (the reading in small kana over the kanji only, e.g. 送(おく)って), and every word is **coloured by its type** (nouns, names, verbs, adjectives, adverbs, particles, auxiliaries…). A colour legend is on the page.
+- **Hover any word** to see its reading, its type in English, its conjugation (e.g. "continuative, sound change before て/た · godan"), its dictionary form with reading, and **what it means in this line**.
+- Readings and word types come from **UniDic 2.1.2**, a Japanese dictionary that ships with the app in the `unidic` folder. They work offline and cost nothing. The app reads UniDic with its own built-in MeCab-compatible word splitter, so nothing else has to be installed or downloaded.
+- Meanings come from your AI model (Claude, or an AI model via API, as the engine or the fallback). The first word you hover in a line asks about every word of that line in one request, so the rest are instant. DeepL, Google and Microsoft can't do this; readings and word types still work with them.
+- **Look up every new line**: meanings are fetched as each line arrives, so hovering is always instant (one request per line).
+- **Hide the translation**: try reading the line first, then click the translation to show it.
+- **Hover the word type** in a word's card (e.g. "Particle · sentence ending (tone)"), or any entry of the colour key, for a short explanation of what that type is, with examples.
+- The word card opens below the word, or above it when there's no room below; it never goes past the window's edge.
+- **Apply to game** (Overlay mode): the overlay box over the game shows the Japanese line the same way (furigana and word colours, following the switches above) with the translation under it. Hover a word in the game to get its card, drawn in the overlay box's own style (colour, background, blur, outline). The card sits above the word, or below it when there's no room. With **Hide the translation** on, hover the bottom of the box in the game to show the translation.
+- A line the game draws again shows only once.
+
+!["Apply to game": the overlay box shows the Japanese with furigana and colours; hovering a word shows its card](docs/images/learning-in-game.png)
+
 ### AI engine
+
+![AI engine page: main engine, fallback, test and the Claude login](docs/images/engine.png)
+
 - **Translate with** one engine, and **If it fails, use** a second one as a fallback (e.g. Claude first, Google when Claude's usage limit runs out).
 - **Test** button to try the main engine or the fallback on a sentence without saving anything.
 - Engines:
@@ -43,6 +71,9 @@ Your settings and translation files are kept in the `data` folder next to the ex
 - **Game notes**: character names, genders, terms and style rules for this game. Sent with every line, saved in the game's translation file and included in exports.
 
 ### In-game text
+
+![In-game text page: how translations appear in the game](docs/images/ingame.png)
+
 - **Change text in game**: replace the game's own text with the translation. Off means the game keeps its text and never waits.
 - **Show in game**:
   - Translation only
@@ -63,7 +94,6 @@ Your settings and translation files are kept in the `data` folder next to the ex
   - **Blur behind the box**: blurs the game behind the box like frosted glass instead of a plain fill, so it blends in with the scene (needs Windows' transparency effects on).
 - **Game font** and **Scale text size** for replaced text.
 - **Stop translating while Ctrl is held**: skipping with Ctrl doesn't spend requests. Lines already translated still show.
-- **Hook static text**: static text is text that isn't dialogue and never changes, like game settings, save panels and menus. When it's on, the game's other replaceable text threads are hooked too; their text is translated once (several labels per request), saved, and shown in the game from then on. It never waits and never shows up as dialogue. It only works where the hook can replace text; menus drawn as pictures can't be hooked.
 - **Character names**: a per-game list of `Japanese = English` names (several spellings: `愛実, あいみ = Aimi`).
   - Lines that are only a name (the game's name box) are swapped for the English name right away, with no request. With **Replace names in the game** on, this happens in every mode, even in Overlay mode or with Change text in game off.
   - The thread that carries the name box is found by itself (it only ever sends names) and marked "name box" on the Text hooks page. When the hook can't replace it, Overlay mode covers the game's name box with a small box showing the English name; names not in the list are translated once and remembered.
@@ -80,11 +110,14 @@ Your settings and translation files are kept in the `data` folder next to the ex
 ### Text hooks
 - Lists the game's text threads with how many lines each has, the last text and the hook code.
 - Tick the dialogue thread. Threads that can be replaced in the game are translated there; others only on the Live page (or the overlay).
-- Text sent several times over by the hook (「「真真…, 愛実愛実…) is cleaned up. Threads are tagged "name box" or "static text" when they are found to be one.
+- Text sent several times over by the hook (「「真真…, 愛実愛実…) is cleaned up. Name-box threads are tagged "name box".
 - LunaHook's in-game hooks are picked automatically the first time you hook a game. Your choice is remembered per game.
 - **Custom hook code**: insert a hook code by hand.
 
 ### Automation
+
+![Automation page: mode, collect pace and the LCTRL skip option](docs/images/automation.png)
+
 Plays the game by itself so every line gets translated, e.g. to build a full translation file before you read.
 - Modes:
   - Translate in the game as it plays
@@ -115,3 +148,4 @@ Needs Visual Studio 2022 or newer (or the Build Tools) for the C# compiler. Then
 
 - `src` holds the C# code; `src\ui` holds the interface (HTML, CSS, JS) shown in WebView2.
 - `lib\luna` holds the LunaHook binaries and `lib\webview2` the WebView2 DLLs. Use `-LunaDir <folder>` to build with another LunaHook copy.
+- The UniDic dictionary for the Learning page is downloaded once by `build.ps1` into `deps\unidic` (46 MB download, about 260 MB unpacked; not in the repository) and copied into `unidic` next to the exe. UniDic is made by the UniDic Consortium and used under its BSD licence (its `BSD` and `COPYING` files ship with it).

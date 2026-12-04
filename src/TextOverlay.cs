@@ -27,6 +27,7 @@ namespace VNHook
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
         [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr dstDc, ref POINT dst, ref SIZE size, IntPtr srcDc, ref POINT src, int key, ref BLEND blend, int flags);
@@ -50,7 +51,7 @@ namespace VNHook
         static readonly IntPtr HWND_TOP = IntPtr.Zero, HWND_TOPMOST = new IntPtr(-1), HWND_NOTOPMOST = new IntPtr(-2);
 
         public static readonly string[] ColorNames = { "White", "Cream", "Light yellow", "Light blue", "Pink", "Light green" };
-        static readonly Color[] Colors =
+        internal static readonly Color[] Colors =
         {
             Color.White, Color.FromArgb(255, 244, 228), Color.FromArgb(255, 240, 150),
             Color.FromArgb(170, 215, 255), Color.FromArgb(255, 185, 215), Color.FromArgb(175, 240, 180),
@@ -68,6 +69,10 @@ namespace VNHook
             public bool Label;   // covers the game's own text exactly (name box, choice): always opaque enough to hide it
             public readonly List<Tuple<GraphicsPath, Color, bool>> Items = new List<Tuple<GraphicsPath, Color, bool>>();   // path, colour, types out
             public RectangleF[] Chars = new RectangleF[0];
+            public readonly Dictionary<GraphicsPath, float> Sizes = new Dictionary<GraphicsPath, float>();   // text size of a path, when not Size
+            public bool Learn;                  // the Learning page's reading aids: the Japanese with furigana and colours
+            public RectangleF[] Words;          // learn: where each word of the line is (index = word number; empty = not drawn)
+            public RectangleF TlArea;           // learn: where the translation (or its "hover to show" note) is
             public void Dispose() { foreach (var i in Items) i.Item1.Dispose(); }
         }
 
@@ -79,6 +84,16 @@ namespace VNHook
         readonly Func<RectangleF?> textArea;   // dialogue: where the current line's own text is (fractions), when measured
         readonly Func<bool> autoHide;          // true while the game shows no text where this box sits
         string original = "", translation = "";
+        string rawOriginal = "";        // the line as the game sent it (the Learning page numbers its words the same way)
+        bool tlRevealed;                // learn + hide the translation: the player hovered it
+        int hoverWord = -1;
+        Rectangle hoverRect;
+
+        /// <summary>Learn mode: the mouse moved onto a word of the line (word number), or off it (-1). With the word's and the game's place on screen.</summary>
+        public event Action<string, int, Rectangle, Rectangle> WordHover;
+
+        /// <summary>Testing: where the mouse is taken to be (null: the real mouse).</summary>
+        public static Point? FakeCursor;
         bool hidden;           // spoiler protection, or no line yet
         bool topmost;
 
@@ -124,6 +139,7 @@ namespace VNHook
         /// <summary>The line on screen. An empty translation means it's still being translated.</summary>
         public void SetLine(string original, string translation)
         {
+            if ((original ?? "") != rawOriginal) { rawOriginal = original ?? ""; tlRevealed = false; }
             this.original = OneParagraph(original, true);
             this.translation = OneParagraph(translation, false);
             if (this.translation.Length == 0) typedFor = "";
@@ -159,6 +175,17 @@ namespace VNHook
             set { if (hidden == value) return; hidden = value; Follow(); }
         }
 
+        /// <summary>Testing: saves the box as it looks now (without the game behind it) to a PNG file.</summary>
+        public bool SaveFrame(string path)
+        {
+            var l = layout;
+            if (l == null || !Visible) return false;
+            var s = settings();
+            using (var bmp = Compose(s, l, Math.Max(1, (int)Math.Round(shown.Width)), Math.Max(1, (int)Math.Round(shown.Height)), int.MaxValue))
+                bmp.Save(path, ImageFormat.Png);
+            return true;
+        }
+
         /// <summary>Re-reads the overlay settings (size, colour…).</summary>
         public void ReloadSettings() { layoutKey = ""; presentedKey = ""; Follow(); }
 
@@ -172,6 +199,54 @@ namespace VNHook
         {
             follow.Stop();
             if (Visible) Hide();
+            EndHover();
+        }
+
+        void EndHover()
+        {
+            if (hoverWord < 0) return;
+            hoverWord = -1;
+            WordHover?.Invoke(rawOriginal, -1, Rectangle.Empty, Rectangle.Empty);
+        }
+
+        bool LearnMode(AppSettings s) => !label && s.LearnInGame && rawOriginal.Length > 0 && Learning.Ready() == null;
+
+        // Learn mode: which word the mouse is on (the box is click-through, so the mouse is watched instead). Only
+        // while the game (or one of these boxes) is in front, so a window over the game doesn't trigger it.
+        void PollHover(AppSettings s, IntPtr game, Rectangle bounds, Rectangle gameRect)
+        {
+            int idx = -1;
+            var rect = Rectangle.Empty;
+            var lay = layout;
+            if (lay != null && lay.Learn && lay.Words != null)
+            {
+                Point cur;
+                POINT c;
+                if (FakeCursor.HasValue) cur = FakeCursor.Value;
+                else if (GetCursorPos(out c)) cur = new Point(c.X, c.Y);
+                else cur = new Point(-99999, -99999);
+                IntPtr fg = GetForegroundWindow();
+                bool front = fg == game || FakeCursor.HasValue;
+                if (!front) lock (Boxes) front = Boxes.Contains(fg);
+                if (front && bounds.Contains(cur))
+                {
+                    var local = new PointF(cur.X - bounds.X, cur.Y - bounds.Y);
+                    for (int i = 0; i < lay.Words.Length; i++)
+                        if (!lay.Words[i].IsEmpty && lay.Words[i].Contains(local))
+                        {
+                            idx = i;
+                            rect = Rectangle.Round(lay.Words[i]);
+                            rect.Offset(bounds.X, bounds.Y);
+                            break;
+                        }
+                    if (s.LearnHideTl && !tlRevealed && !lay.TlArea.IsEmpty && lay.TlArea.Contains(local)) { tlRevealed = true; layoutKey = ""; }
+                }
+            }
+            bool moved = idx >= 0 && (Math.Abs(rect.X - hoverRect.X) > 2 || Math.Abs(rect.Y - hoverRect.Y) > 2);
+            if (idx == hoverWord && !moved) return;
+            hoverWord = idx;
+            hoverRect = rect;
+            WordHover?.Invoke(rawOriginal, idx, rect, gameRect);
         }
 
         void Follow()
@@ -185,6 +260,7 @@ namespace VNHook
                 if (Visible) Hide();
                 gliding = false;
                 follow.Interval = 50;
+                EndHover();
                 return;
             }
             RECT rc;
@@ -247,6 +323,7 @@ namespace VNHook
             }
             if (showNow) Show();
             KeepAbove(game);
+            if (s.LearnInGame || hoverWord >= 0) PollHover(s, game, bounds, new Rectangle(p.X, p.Y, gw, gh));
             follow.Interval = gliding || typing ? 15 : 50;   // smooth while something moves
         }
 
@@ -292,12 +369,14 @@ namespace VNHook
                 w = Math.Max(120, (int)(gw * Clamp(s.OverlayWidth, 20, 100) / 100));
                 x = (gw - w) / 2;
             }
+            bool learn = LearnMode(s);
             string key = string.Join("\u0001", "d", original, translation, w, gh, minH, s.OverlayFontSize, s.OverlayFont, s.OverlayColor,
-                                     s.OverlayBgOpacity, s.OverlayShowOriginal, s.OverlayOutline, s.OverlayBlur, s.OverlayAlign);
+                                     s.OverlayBgOpacity, s.OverlayShowOriginal, s.OverlayOutline, s.OverlayBlur, s.OverlayAlign,
+                                     learn ? "L" + s.LearnFurigana + s.LearnColors + s.LearnHideTl + tlRevealed + rawOriginal : "");
             if (key != layoutKey || layout == null)
             {
                 layout?.Dispose();
-                layout = BuildDialogue(s, w, gh, minH, minW);
+                layout = learn ? BuildLearn(s, w, gh, minH, minW) : BuildDialogue(s, w, gh, minH, minW);
                 layoutKey = key;
             }
             int h = layout.Height, y;
@@ -359,6 +438,11 @@ namespace VNHook
         void SetBlur(bool on)
         {
             blurOn = on;
+            ApplyBlur(Handle, on);
+        }
+
+        internal static void ApplyBlur(IntPtr handle, bool on)
+        {
             try
             {
                 var accent = new AccentPolicy { State = on ? 3 /* ACCENT_ENABLE_BLURBEHIND */ : 0 };
@@ -368,17 +452,19 @@ namespace VNHook
                 {
                     Marshal.StructureToPtr(accent, mem, false);
                     var data = new CompositionData { Attribute = 19 /* WCA_ACCENT_POLICY */, Data = mem, Size = size };
-                    SetWindowCompositionAttribute(Handle, ref data);
+                    SetWindowCompositionAttribute(handle, ref data);
                 }
                 finally { Marshal.FreeHGlobal(mem); }
                 // Windows 11 rounds the blurred area's corners like the box's own (older Windows ignores this).
                 int round = on ? 2 /* DWMWCP_ROUND */ : 1 /* DWMWCP_DONOTROUND */;
-                DwmSetWindowAttribute(Handle, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
+                DwmSetWindowAttribute(handle, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
             }
             catch { }
         }
 
-        void Present(Bitmap frame, Rectangle bounds)
+        void Present(Bitmap frame, Rectangle bounds) => PresentLayered(Handle, frame, bounds, 255);
+
+        internal static void PresentLayered(IntPtr handle, Bitmap frame, Rectangle bounds, byte alpha)
         {
             IntPtr screen = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(screen), bmp = IntPtr.Zero, old = IntPtr.Zero;
             try
@@ -388,8 +474,8 @@ namespace VNHook
                 var size = new SIZE { CX = frame.Width, CY = frame.Height };
                 var src = new POINT();
                 var dst = new POINT { X = bounds.X, Y = bounds.Y };
-                var blend = new BLEND { Op = 0, Flags = 0, Alpha = 255, Format = 1 /* AC_SRC_ALPHA */ };
-                UpdateLayeredWindow(Handle, screen, ref dst, ref size, mem, ref src, 0, ref blend, 2 /* ULW_ALPHA */);
+                var blend = new BLEND { Op = 0, Flags = 0, Alpha = alpha, Format = 1 /* AC_SRC_ALPHA */ };
+                UpdateLayeredWindow(handle, screen, ref dst, ref size, mem, ref src, 0, ref blend, 2 /* ULW_ALPHA */);
             }
             finally
             {
@@ -452,7 +538,8 @@ namespace VNHook
         int NaturalWidth(AppSettings s, int gameHeight)
         {
             string text = translation.Length > 0 ? translation : original;
-            string key = string.Join("\u0001", text, original, gameHeight, s.OverlayFontSize, s.OverlayFont, s.OverlayShowOriginal);
+            bool learn = LearnMode(s);
+            string key = string.Join("\u0001", text, original, gameHeight, s.OverlayFontSize, s.OverlayFont, s.OverlayShowOriginal, learn);
             if (key == naturalKey) return naturalWidth;
             float scale = Math.Max(0.5f, gameHeight / 720f);
             float size = (float)Clamp(s.OverlayFontSize, 8, 96) * scale;
@@ -467,7 +554,16 @@ namespace VNHook
                     p.AddString(text, family, (int)style, size, new PointF(0, 0), fmt);
                     widest = p.GetBounds().Width;
                 }
-                if (s.OverlayShowOriginal && translation.Length > 0 && original.Length > 0)
+                if (learn)
+                {
+                    using (var jp = JpFamily(s))
+                    using (var p = new GraphicsPath())
+                    {
+                        p.AddString(original, jp, (int)(jp.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Regular), size, new PointF(0, 0), fmt);
+                        widest = Math.Max(widest * 0.8f, p.GetBounds().Width * 1.04f);
+                    }
+                }
+                else if (s.OverlayShowOriginal && translation.Length > 0 && original.Length > 0)
                     using (var p = new GraphicsPath())
                     {
                         p.AddString(original, family, (int)FontStyle.Regular, size * 0.72f, new PointF(0, 0), fmt);
@@ -479,7 +575,7 @@ namespace VNHook
             return naturalWidth;
         }
 
-        static FontFamily Family(AppSettings s)
+        internal static FontFamily Family(AppSettings s)
         {
             try { return string.IsNullOrWhiteSpace(s.OverlayFont) ? new FontFamily("Segoe UI") : new FontFamily(s.OverlayFont.Trim()); }
             catch { return new FontFamily("Segoe UI"); }
@@ -564,6 +660,205 @@ namespace VNHook
             return lay;
         }
 
+        // ------------------------------------------------------------------ learn mode ("Apply to game")
+
+        /// <summary>A font with Japanese in it for the Japanese line (the overlay font is often a Latin one).</summary>
+        internal static FontFamily JpFamily(AppSettings s)
+        {
+            foreach (var name in new[] { "Yu Gothic UI", "Meiryo UI", "Meiryo", "MS UI Gothic" })
+                try { return new FontFamily(name); } catch { }
+            return Family(s);
+        }
+
+        // The Learning page's word colours (a little brighter where the page's are dim: the game is behind them).
+        internal static Color KindColor(string kind, Color text)
+        {
+            switch (kind)
+            {
+                case "noun": case "num": case "prefix": case "suffix": return Color.FromArgb(143, 195, 255);
+                case "name": return Color.FromArgb(255, 210, 122);
+                case "pron": return Color.FromArgb(127, 219, 230);
+                case "verb": return Color.FromArgb(255, 143, 179);
+                case "adj": case "prenoun": return Color.FromArgb(255, 178, 125);
+                case "adjn": return Color.FromArgb(247, 197, 139);
+                case "adv": return Color.FromArgb(168, 224, 127);
+                case "part": return Color.FromArgb(178, 171, 208);
+                case "aux": return Color.FromArgb(198, 171, 255);
+                case "conj": case "interj": return Color.FromArgb(111, 224, 194);
+                case "sym": return Color.FromArgb(185, 180, 205);
+            }
+            return text;
+        }
+
+        static readonly string NoLineStart = "、。，．・：；？！」』）】〉》…‥ーゃゅょっぁぃぅぇぉャュョッァィゥェォ～";
+
+        // The Japanese line word by word (furigana over the kanji, each word in its type's colour), the translation
+        // under it. Every word's place is kept so the mouse can be matched to it.
+        BoxLayout BuildLearn(AppSettings s, int width, int gameHeight, int minHeight, int minWidth)
+        {
+            float scale = Math.Max(0.5f, gameHeight / 720f);
+            float size = (float)Clamp(s.OverlayFontSize, 8, 96) * scale;
+            float pad = Math.Max(8, size * 0.55f);
+            float textW = width - pad * 2;
+            var color = Colors[Math.Max(0, Math.Min(Colors.Length - 1, s.OverlayColor))];
+            var lay = new BoxLayout { Width = width, Size = size, Radius = Math.Min(14 * scale, 40), Learn = true };
+            var words = Learning.Analyze(rawOriginal);
+            lay.Words = new RectangleF[words.Count];
+            bool furi = s.LearnFurigana;
+            float rubySize = size * 0.46f;
+            float rubyH = furi ? rubySize * 1.12f : 0;
+            float lineH = size * 1.32f + rubyH;
+            var rubyColor = Color.FromArgb(226, 220, 244);
+            GraphicsPath note = null;   // "hover here to show the translation"
+            float y = pad;
+
+            using (var jp = JpFamily(s))
+            using (var family = Family(s))
+            using (var tmp = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(tmp))
+            using (var fmt = new StringFormat(StringFormat.GenericTypographic))
+            {
+                fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap;
+                var jpStyle = jp.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Regular;
+                using (var font = new Font(jp, size, jpStyle, GraphicsUnit.Pixel))
+                using (var rubyFont = new Font(jp, rubySize, jpStyle, GraphicsUnit.Pixel))
+                {
+                    Func<string, Font, float> measure = (t, f) => t.Length == 0 ? 0 : g.MeasureString(t, f, PointF.Empty, fmt).Width;
+
+                    // Each word as pieces: (text, reading); a piece is as wide as the wider of the two.
+                    var pieces = new List<string[]>[words.Count];
+                    var widths = new float[words.Count];
+                    for (int i = 0; i < words.Count; i++)
+                    {
+                        var w = words[i];
+                        if (w.Break || w.Kind == "space" || w.Text.Trim().Length == 0) continue;
+                        pieces[i] = furi && w.Ruby != null ? w.Ruby : new List<string[]> { new[] { w.Text, "" } };
+                        foreach (var pc in pieces[i]) widths[i] += Math.Max(measure(pc[0], font), measure(pc[1], rubyFont));
+                    }
+
+                    // Lines: words never split; punctuation and small kana never start a line.
+                    var lines = new List<List<int>>();
+                    var cur = new List<int>();
+                    float x = 0;
+                    for (int i = 0; i < words.Count; i++)
+                    {
+                        if (pieces[i] == null) continue;
+                        bool stick = NoLineStart.IndexOf(words[i].Text[0]) >= 0;
+                        if (cur.Count > 0 && x + widths[i] > textW && !stick) { lines.Add(cur); cur = new List<int>(); x = 0; }
+                        cur.Add(i);
+                        x += widths[i];
+                    }
+                    if (cur.Count > 0) lines.Add(cur);
+
+                    var ruby = new GraphicsPath();
+                    foreach (var line in lines)
+                    {
+                        float lw = line.Sum(i => widths[i]);
+                        float lx = pad + (s.OverlayAlign == 1 ? (textW - lw) / 2 : s.OverlayAlign == 2 ? textW - lw : 0);
+                        foreach (int i in line)
+                        {
+                            var w = words[i];
+                            var path = new GraphicsPath();
+                            float wx = lx;
+                            foreach (var pc in pieces[i])
+                            {
+                                float bw = measure(pc[0], font), rw = pc[1].Length > 0 ? measure(pc[1], rubyFont) : 0, pw = Math.Max(bw, rw);
+                                path.AddString(pc[0], jp, (int)jpStyle, size, new PointF(wx + (pw - bw) / 2, y + rubyH), fmt);
+                                if (rw > 0) ruby.AddString(pc[1], jp, (int)jpStyle, rubySize, new PointF(wx + (pw - rw) / 2, y + rubyH * 0.02f), fmt);
+                                wx += pw;
+                            }
+                            lay.Items.Add(Tuple.Create(path, s.LearnColors ? KindColor(w.Kind, color) : color, false));
+                            lay.Words[i] = new RectangleF(lx, y, wx - lx, lineH);
+                            lx = wx;
+                        }
+                        y += lineH;
+                    }
+                    if (ruby.PointCount > 0) { lay.Items.Add(Tuple.Create(ruby, rubyColor, false)); lay.Sizes[ruby] = rubySize; }
+                    else ruby.Dispose();
+
+                    // The translation, smaller, under it (or a note to hover it, when it's hidden).
+                    if (translation.Length > 0)
+                    {
+                        y += size * 0.12f;
+                        float tlSize = size * 0.8f;
+                        using (var tfmt = new StringFormat(StringFormat.GenericTypographic))
+                        {
+                            tfmt.Alignment = s.OverlayAlign == 1 ? StringAlignment.Center : s.OverlayAlign == 2 ? StringAlignment.Far : StringAlignment.Near;
+                            tfmt.FormatFlags &= ~StringFormatFlags.LineLimit;
+                            var tp = new GraphicsPath();
+                            if (s.LearnHideTl && !tlRevealed)
+                            {
+                                float noteSize = size * 0.52f;
+                                tp.AddString("hover here to show the translation", family, (int)FontStyle.Regular, noteSize, new RectangleF(pad, y, textW, 100000), tfmt);
+                                lay.Items.Add(Tuple.Create(tp, Color.FromArgb(205, 198, 230), false));
+                                lay.Sizes[tp] = noteSize;
+                                note = tp;
+                                y += tlSize * 1.4f;
+                            }
+                            else
+                            {
+                                var tstyle = family.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Regular;
+                                var rect = new RectangleF(pad, y, textW, 100000);
+                                tp.AddString(translation, family, (int)tstyle, tlSize, rect, tfmt);
+                                lay.Chars = CharBoxes(translation, family, tstyle, tlSize, rect, tfmt);
+                                lay.Items.Add(Tuple.Create(tp, color, true));
+                                lay.Sizes[tp] = tlSize;
+                                var b = tp.GetBounds();
+                                lay.TlArea = b;
+                                y = (b.Height > 0 ? b.Bottom : y + tlSize) + size * 0.1f;
+                            }
+                        }
+                    }
+                    else y += size * 0.05f;
+                }
+            }
+
+            int height = Math.Max((int)Math.Ceiling(y + pad * 0.8f), (int)(size + pad * 2));
+            if (minHeight > height)
+            {
+                float dy = (minHeight - height) / 2f;
+                Shift(lay, 0, dy);
+                height = minHeight;
+            }
+            lay.Height = height;
+
+            // Trimmed to the text, like the plain box, so the gaps either side match.
+            RectangleF ink = RectangleF.Empty;
+            foreach (var it in lay.Items) { var b = it.Item1.GetBounds(); if (b.Width > 0) ink = ink.IsEmpty ? b : RectangleF.Union(ink, b); }
+            if (!ink.IsEmpty)
+            {
+                int trimmed = Math.Max(minWidth, (int)Math.Ceiling(ink.Width + pad * 2));
+                if (trimmed < width)
+                {
+                    float dx = pad - ink.X;
+                    if (minWidth > ink.Width + pad * 2 && s.OverlayAlign == 0) dx = 0;
+                    Shift(lay, dx, 0);
+                    lay.Width = trimmed;
+                }
+            }
+            if (note != null)
+            {
+                // the whole width of the box, from the end of the Japanese down to the bottom
+                var nb = note.GetBounds();
+                lay.TlArea = RectangleF.FromLTRB(0, nb.Top - size * 0.35f, lay.Width, height);
+            }
+            lay.Radius = Math.Min(lay.Radius, height / 2f);
+            return lay;
+        }
+
+        static void Shift(BoxLayout lay, float dx, float dy)
+        {
+            if (dx == 0 && dy == 0) return;
+            using (var m = new Matrix())
+            {
+                m.Translate(dx, dy);
+                foreach (var it in lay.Items) it.Item1.Transform(m);
+            }
+            for (int i = 0; i < lay.Chars.Length; i++) lay.Chars[i].Offset(dx, dy);
+            if (lay.Words != null) for (int i = 0; i < lay.Words.Length; i++) if (!lay.Words[i].IsEmpty) lay.Words[i].Offset(dx, dy);
+            if (!lay.TlArea.IsEmpty) { var t = lay.TlArea; t.Offset(dx, dy); lay.TlArea = t; }
+        }
+
         // Where each character of the text lands, so it can be typed out one character at a time without the
         // lines re-wrapping as they grow.
         static RectangleF[] CharBoxes(string text, FontFamily family, FontStyle style, float size, RectangleF rect, StringFormat fmt)
@@ -646,17 +941,19 @@ namespace VNHook
                             for (int i = 0; i < typed && i < lay.Chars.Length; i++)
                                 if (!lay.Chars[i].IsEmpty) shownChars.Union(lay.Chars[i]);
                             g.SetClip(shownChars, CombineMode.Intersect);
-                            PaintText(g, s, it.Item1, it.Item2, lay.Size);
+                            PaintText(g, s, it.Item1, it.Item2, SizeOf(lay, it.Item1));
                             g.SetClip(new Rectangle(0, 0, width, height));
                         }
                     }
-                    else PaintText(g, s, it.Item1, it.Item2, lay.Size);
+                    else PaintText(g, s, it.Item1, it.Item2, SizeOf(lay, it.Item1));
                 }
             }
             return bmp;
         }
 
-        static void PaintBox(Graphics g, AppSettings s, int width, int height, float radius, double minOpacity = 0)
+        static float SizeOf(BoxLayout lay, GraphicsPath p) { float z; return lay.Sizes.TryGetValue(p, out z) ? z : lay.Size; }
+
+        internal static void PaintBox(Graphics g, AppSettings s, int width, int height, float radius, double minOpacity = 0)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -671,7 +968,7 @@ namespace VNHook
                     g.FillPath(fill, box);
         }
 
-        static void PaintText(Graphics g, AppSettings s, GraphicsPath path, Color color, float size)
+        internal static void PaintText(Graphics g, AppSettings s, GraphicsPath path, Color color, float size)
         {
             if (s.OverlayOutline)
                 using (var pen = new Pen(Color.FromArgb(230, 0, 0, 0), Math.Max(2f, size / 7f)) { LineJoin = LineJoin.Round })
@@ -679,7 +976,7 @@ namespace VNHook
             using (var brush = new SolidBrush(color)) g.FillPath(brush, path);
         }
 
-        static GraphicsPath RoundRect(RectangleF r, float radius)
+        internal static GraphicsPath RoundRect(RectangleF r, float radius)
         {
             var p = new GraphicsPath();
             radius = Math.Min(radius, Math.Min(r.Width, r.Height) / 2f);

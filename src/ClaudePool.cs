@@ -126,10 +126,14 @@ namespace VNHook
             ClaudeWorker found = null;
             lock (gate)
             {
+                // Workers for another prompt (the Learning page's word meanings next to the translations) stay warm,
+                // as long as there aren't too many idle ones; Prewarm clears them out when the settings change.
+                int others = 0;
                 for (int i = idle.Count - 1; i >= 0; i--)
                 {
                     var w = idle[i];
-                    if (!w.Alive || w.Signature != sig) { stale.Add(w); idle.RemoveAt(i); continue; }
+                    if (!w.Alive || (w.Signature != sig && ++others > 2)) { stale.Add(w); idle.RemoveAt(i); continue; }
+                    if (w.Signature != sig) continue;
                     if (found == null) { found = w; idle.RemoveAt(i); }
                 }
             }

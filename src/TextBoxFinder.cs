@@ -361,7 +361,10 @@ namespace VNHook
                 }
             var ink = brightAll >= darkAll ? bright : dark;   // light text on a dark box, or the other way round
 
-            // Runs of text cells along each cell row (small gaps joined).
+            // Runs of text cells along each cell row (small gaps joined). A line of dialogue starts at the left of the
+            // text area, so only a run starting near there counts, with the runs that carry straight on from it: a
+            // bright, busy picture further along the box (a character's frills, a sparkle) is not text.
+            int leftLimit = (int)((0.012f + 0.06f) * sw / C), maxGap = Math.Max(3, (int)(0.04f * sw / C));
             var rowMin = new int[ch];
             var rowMax = new int[ch];
             for (int cy = 0; cy < ch; cy++)
@@ -375,7 +378,11 @@ namespace VNHook
                     if (on) last = cx;
                     if (start >= 0 && (cx == cw || (!on && cx - last > 2)))
                     {
-                        if (last - start + 1 >= 4) { rowMin[cy] = Math.Min(rowMin[cy], start); rowMax[cy] = Math.Max(rowMax[cy], last); }
+                        if (last - start + 1 >= 4)
+                        {
+                            if (rowMax[cy] < 0) { if (start <= leftLimit) { rowMin[cy] = start; rowMax[cy] = last; } }
+                            else if (start - rowMax[cy] <= maxGap) rowMax[cy] = last;
+                        }
                         start = -1;
                     }
                 }

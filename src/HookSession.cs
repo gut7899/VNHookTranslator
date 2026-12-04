@@ -17,7 +17,6 @@ namespace VNHook
         public int Seen, NameLike;      // outputs, and how many looked like a character name
         public readonly HashSet<string> Distinct = new HashSet<string>(StringComparer.Ordinal);
         public bool IsNameThread;       // the game's name box (found from what it sends)
-        public bool StaticEmbed;        // replaced in the game as static text (menus, settings…), not dialogue
         public int EmbedSeen, EmbedDialogue;   // texts the game asked to replace, and how many read like dialogue
 
         /// <summary>A replaceable thread that sends labels (menus, choices) rather than dialogue.</summary>
@@ -352,26 +351,8 @@ namespace VNHook
                 luna.SyncThread(tp, true);
                 if (!remembered) p?.SetHook(code, tp, true);
             }
-            else if (embeddable && settings().StaticText)
-            {
-                // Static text: menus, settings, save panels… replaced in the game too (dialogue threads are picked as usual).
-                t.StaticEmbed = true;
-                luna.UseEmbed(tp, true);
-            }
             Log?.Invoke("New text thread: " + name + "  " + code + (embeddable ? "  [can replace in game]" : "") + (t.Selected ? "  → translating" : ""));
             ThreadChanged?.Invoke(t);
-        }
-
-        /// <summary>"Translate static text" changed: lets the game's other replaceable threads through (or stops them).</summary>
-        public void ApplyStaticText()
-        {
-            bool on = settings().StaticText;
-            foreach (var t in Threads())
-            {
-                if (!t.Embeddable || t.Selected) continue;
-                if (on && !t.StaticEmbed) { t.StaticEmbed = true; luna.UseEmbed(t.Tp, true); }
-                else if (!on && t.StaticEmbed) { t.StaticEmbed = false; luna.UseEmbed(t.Tp, false); }
-            }
         }
 
         void OnThreadRemoved(string code, string name, ThreadParam tp)
@@ -490,12 +471,11 @@ namespace VNHook
             // at a time, so a big menu is never held up: the rest are translated in the background for next time.
             // A thread that sends labels sends only labels (a music room's track list too), however long the text.
             bool labels = thread != null && TextClean.HasJapanese(text) &&
-                          ((thread.StaticEmbed && !thread.Selected) || (thread.Selected && (labelThread || (thread.EmbedSeen == 1 && TextClean.LooksStatic(text)))));
+                          thread.Selected && (labelThread || (thread.EmbedSeen == 1 && TextClean.LooksStatic(text)));
             if (labels)
             {
-                bool on = settings().StaticText || thread.Selected;
                 string known;
-                if (on && translator.TryCached(text, out known))
+                if (translator.TryCached(text, out known))
                 {
                     NoteReplaced(text);
                     System.Threading.Tasks.Task.Run(() =>
@@ -505,7 +485,7 @@ namespace VNHook
                     });
                     return;
                 }
-                if (on && settings().UseClaude && MayWaitForLabel())
+                if (settings().UseClaude && MayWaitForLabel())
                 {
                     translator.TranslateLabel(text).ContinueWith(task =>
                     {
@@ -522,7 +502,7 @@ namespace VNHook
                     try { luna.SubmitEmbed(tp, text, ""); }
                     catch (Exception ex) { Log?.Invoke("Could not answer the game: " + ex.Message); }
                 });
-                if (on) translator.RequestStatic(text);
+                translator.RequestStatic(text);
                 return;
             }
 

@@ -650,6 +650,130 @@ namespace VNHook
             }
         }
 
+        // ------------------------------------------------------------------ Learning page: word meanings
+
+        public sealed class MeaningResult
+        {
+            public bool Ok;
+            public string Error = "", By = "";
+            public readonly Dictionary<int, string> Meanings = new Dictionary<int, string>();
+        }
+
+        /// <summary>The AI model that explains words: the main engine if it is one, else the fallback; null if neither is.</summary>
+        public static EngineKind? MeaningEngine(AppSettings s)
+        {
+            var e = Kind(s.Engine);
+            if (!Engines.IsMachine(e)) return e;
+            if (s.FallbackEngine >= 0 && !Engines.IsMachine(Kind(s.FallbackEngine))) return Kind(s.FallbackEngine);
+            return null;
+        }
+
+        static readonly Regex MeaningRegex = new Regex(@"<m\s+n\s*=\s*[""']?(\d+)[""']?\s*>(.*?)</m>", RegexOptions.Singleline | RegexOptions.Compiled);
+
+        /// <summary>
+        /// Asks the AI what each word of a line means there. <paramref name="words"/>: word number → (as written,
+        /// dictionary form). One request for the whole line. Never throws.
+        /// </summary>
+        public MeaningResult ExplainWords(string line, IList<KeyValuePair<int, string[]>> words)
+        {
+            var res = new MeaningResult();
+            var s = settings();
+            var engine = MeaningEngine(s);
+            if (engine == null) { res.Error = "Word meanings need an AI model: pick Claude or an AI model on the AI engine page."; return res; }
+            if (words.Count == 0) { res.Ok = true; return res; }
+            var project = Project;
+
+            var sb = new StringBuilder();
+            sb.Append("<line>").Append(line).AppendLine("</line>");
+            string tl;
+            if (project != null && project.TryGet(line, out tl) && !string.IsNullOrWhiteSpace(tl))
+                sb.Append("<translation>").Append(tl).AppendLine("</translation>");
+            sb.AppendLine("<words>");
+            foreach (var w in words)
+            {
+                sb.Append("<w n=\"").Append(w.Key).Append('"');
+                if (!string.IsNullOrEmpty(w.Value[1]) && w.Value[1] != w.Value[0]) sb.Append(" base=\"").Append(w.Value[1]).Append('"');
+                sb.Append('>').Append(w.Value[0]).AppendLine("</w>");
+            }
+            sb.Append("</words>");
+
+            try
+            {
+                int timeoutMs = Math.Max(30, s.RequestTimeoutSec) * 1000;
+                string reply;
+                if (engine == EngineKind.Claude)
+                {
+                    string exe = ClaudeCli.Resolve(s.ClaudePath);
+                    if (exe == null) { res.Error = "Claude Code CLI not found. Install it and log in (see the AI engine page)."; return res; }
+                    var r = ClaudePool.Ask(exe, s.Model, s.Effort, LearnPromptFile(s, project), sb.ToString(), AppSettings.CacheDir, timeoutMs);
+                    RecordUsage(r);
+                    if (!r.Ok) { res.Error = r.Error; return res; }
+                    reply = r.Text;
+                    res.By = string.IsNullOrEmpty(r.Model) ? s.Model : r.Model;
+                }
+                else
+                {
+                    string model;
+                    reply = Engines.Chat(s, BuildLearnPrompt(s, project), sb.ToString(), timeoutMs, out model);
+                    res.By = model;
+                }
+                var wanted = new HashSet<int>(words.Select(w => w.Key));
+                foreach (Match m in MeaningRegex.Matches(reply ?? ""))
+                {
+                    int n;
+                    string text = m.Groups[2].Value.Trim();
+                    if (int.TryParse(m.Groups[1].Value, out n) && wanted.Contains(n) && text.Length > 0) res.Meanings[n] = text;
+                }
+                res.Ok = res.Meanings.Count > 0;
+                if (!res.Ok)
+                {
+                    res.Error = "the reply had no word meanings";
+                    Log?.Invoke("Word meanings: the reply had none: " + OneLine(reply));
+                }
+            }
+            catch (Exception ex) { res.Error = (engine == EngineKind.Claude ? "" : Engines.ShortName(engine.Value) + ": ") + ex.Message; }
+            return res;
+        }
+
+        static string BuildLearnPrompt(AppSettings s, TranslationProject p)
+        {
+            string lang = string.IsNullOrWhiteSpace(s.TargetLanguage) ? "English" : s.TargetLanguage.Trim();
+            string title = p != null && !string.IsNullOrWhiteSpace(p.GameTitle) ? " \"" + p.GameTitle.Trim() + "\"" : "";
+            var sb = new StringBuilder();
+            sb.AppendLine("You help someone who is learning Japanese read the visual novel" + title + ".");
+            sb.AppendLine();
+            sb.AppendLine("Each message has one line of the game's Japanese text in <line>, sometimes its <translation>, and the words of that line, numbered, in <words> as <w n=\"N\" base=\"dictionary form\">the word as written</w>.");
+            sb.AppendLine();
+            sb.AppendLine("For every numbered word reply with one <m n=\"N\">…</m> saying, in " + lang + " and in 1 to 6 words, what that word means in this line:");
+            sb.AppendLine("- content words: their meaning here (\"to eat\", \"senpai (older schoolmate)\", \"together\", \"want to\").");
+            sb.AppendLine("- particles, auxiliaries and endings: what they do here (\"topic marker\", \"object marker\", \"past tense\", \"polite ending\", \"negative\", \"question marker\").");
+            sb.AppendLine("- names: the name in Latin letters followed by \"(name)\".");
+            sb.AppendLine("Use the same numbers, keep the order, skip none, and reply with nothing else.");
+            var nl = p?.NameList;
+            if (nl != null && !nl.IsEmpty)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Character names. Always write them exactly like this:");
+                sb.AppendLine(nl.PromptBlock());
+            }
+            return sb.ToString();
+        }
+
+        static string LearnPromptFile(AppSettings s, TranslationProject p)
+        {
+            string text = BuildLearnPrompt(s, p);
+            string hash;
+            using (var sha = SHA1.Create())
+                hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "").Substring(0, 16);
+            string path = Path.Combine(AppSettings.CacheDir, "learn-prompt-" + hash + ".txt");
+            if (!File.Exists(path))
+            {
+                try { FileUtil.WriteAllTextAtomic(path, text); }
+                catch (IOException) { if (!File.Exists(path)) throw; }
+            }
+            return path;
+        }
+
         // ------------------------------------------------------------------ prompts
 
         public static string BuildSystemPrompt(AppSettings s, TranslationProject p, bool batch = false)

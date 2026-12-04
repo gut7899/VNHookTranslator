@@ -63,8 +63,14 @@ namespace VNHook
         // Character names (the list itself is saved per game in the translation file)
         public bool ReplaceNames = true;      // name-box lines are swapped for the English name in every mode
 
-        // Static text (menus, settings, save panels: text that isn't dialogue and never changes)
-        public bool StaticText = false;       // translate it (in the game where the hook can replace it); off = leave it alone
+        // Learning page (readings come from the bundled UniDic dictionary, meanings from the AI)
+        public bool LearnFurigana = true;     // readings over the kanji
+        public bool LearnColors = true;       // words coloured by type
+        public bool LearnMeanings = true;     // hovering a word shows what it means (AI models only)
+        public bool LearnAuto = false;        // look up every new line straight away, so hovering is instant
+        public bool LearnHideTl = false;      // the translation stays hidden until it's clicked
+        public bool LearnInGame = false;      // the overlay box shows the Japanese with these aids too, with a word card on hover
+
 
         /// <summary>Overlay mode: the game keeps its own text and never waits; the translation is drawn over it.</summary>
         public bool OverlayMode => DisplayMode == 4;

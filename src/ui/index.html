@@ -66,12 +66,13 @@
 
       <h3 class="wel-label wel-in" style="--i:5">Choose how translations show up</h3>
       <div class="wel-presets">
-        <button class="wel-preset wel-in" style="--i:6" data-preset="box">
+        <div class="wel-preset wel-in" style="--i:6" data-preset="box" role="button" tabindex="0">
           <span class="wel-preset-ico" data-icon="ingameO"></span>
           <h3>Box preset</h3>
           <p>The game keeps its own text and never waits. The translation appears in a box drawn right over the game's text box, with the speaker's name, blur behind it, the original line above, typing effect and smooth movement. Menus and choices are translated in the game.</p>
+          <label class="wel-learn"><span class="switch"><input type="checkbox" id="welLearn"><i></i></span><span>Include learning mode</span></label>
           <span class="wel-preset-tag">Recommended · no lag</span>
-        </button>
+        </div>
         <button class="wel-preset wel-in" style="--i:7" data-preset="hook">
           <span class="wel-preset-ico" data-icon="hooksO"></span>
           <h3>Hooking preset</h3>
@@ -127,6 +128,76 @@
         <div class="list-head live-cols"><span>Time</span><span>Status</span><span>Original</span><span>Translation</span></div>
         <div class="live-list" id="liveList">
           <div class="empty" id="liveEmpty"><span data-icon="liveO"></span><b>Nothing yet</b><span>Hook the game and lines show up here as you read.</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ Learning -->
+  <section class="page learn" data-page="learn">
+    <div class="page-scroll learn-layout">
+      <div class="card now learn-now">
+        <div class="now-head">
+          <span class="now-label">On screen</span>
+          <span class="tag" id="learnState" data-kind="idle" hidden></span>
+        </div>
+        <div class="learn-line big" id="learnCurrent"><span class="placeholder">Advance the text in the game: the line shows up here with its readings over the kanji and every word coloured by type. Hover a word to see what it means.</span></div>
+        <div class="learn-tl" id="learnCurrentTl"></div>
+      </div>
+
+      <div class="learn-cols">
+        <div class="card learn-history">
+          <div class="card-head">
+            <span class="head-ico" data-icon="clock"></span>
+            <h2>Earlier lines</h2>
+            <span class="card-sub" id="learnCount"></span>
+          </div>
+          <div class="learn-list" id="learnList"></div>
+          <p class="learn-empty" id="learnEmpty">Lines you've read collect here, newest first. Hover any word in them too.</p>
+        </div>
+
+        <div class="learn-side">
+          <div class="card">
+            <div class="card-head">
+              <span class="head-ico" data-icon="sliders"></span>
+              <h2>Reading aids</h2>
+            </div>
+            <div class="settings">
+              <div class="setting">
+                <div class="setting-text"><b>Furigana</b><small>readings in small kana over every word with kanji</small></div>
+                <label class="switch"><input type="checkbox" data-key="LearnFurigana"><i></i></label>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Colour words by type</b><small>nouns, verbs, adjectives, particles… each in their own colour</small></div>
+                <label class="switch"><input type="checkbox" data-key="LearnColors"><i></i></label>
+              </div>
+              <div class="setting" data-tip="Hovering a word shows its reading, dictionary form and word type straight away. The meaning comes from your AI model: the first word you hover in a line asks it about every word of that line at once (one request), so the other words of the line are instant.&#10;&#10;Only works with Claude or an AI model via API (not DeepL, Google or Microsoft). If your main engine isn't an AI model, the fallback is used when it is one.">
+                <div class="setting-text"><b>Word meanings on hover</b><small>what each word means in this line — needs Claude or an AI model</small></div>
+                <label class="switch"><input type="checkbox" data-key="LearnMeanings"><i></i></label>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Look up every new line</b><small>meanings are ready before you hover (one request per line, even when you don't hover)</small></div>
+                <label class="switch"><input type="checkbox" data-key="LearnAuto"><i></i></label>
+              </div>
+              <div class="setting">
+                <div class="setting-text"><b>Hide the translation</b><small>try reading the line yourself first; click the translation to show it</small></div>
+                <label class="switch"><input type="checkbox" data-key="LearnHideTl"><i></i></label>
+              </div>
+              <div class="setting" data-tip="The overlay box over the game shows the Japanese line like this page does: furigana, word colours (if they're on here) and the translation under it. Hover a word in the game for its card, drawn in the overlay box's own style (colour, background, blur, outline).&#10;&#10;With “Hide the translation” on, hover the bottom of the box in the game to show it.&#10;&#10;Works in Overlay mode (In-game text → Show in game → Overlay).">
+                <div class="setting-text"><b>Apply to game</b><small>the overlay box in the game shows the Japanese with these aids too; hover a word there for its card</small><small class="learn-mode-note" id="learnModeNote" hidden>Only in Overlay mode: In-game text → Show in game → Overlay.</small></div>
+                <label class="switch"><input type="checkbox" data-key="LearnInGame"><i></i></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <span class="head-ico" data-icon="info"></span>
+              <h2>Word colours</h2>
+            </div>
+            <div class="learn-legend" id="learnLegend"></div>
+            <p class="hint" id="learnInfo"></p>
+          </div>
         </div>
       </div>
     </div>
@@ -359,10 +430,6 @@
               <div class="setting">
                 <div class="setting-text"><b>Wrap every</b><small>characters, so English words don't get split across lines (0 = let the game wrap)</small></div>
                 <div class="num" data-key="WrapChars" data-min="0" data-max="200" data-step="1"></div>
-              </div>
-              <div class="setting" data-tip="Static text is text that isn't dialogue and never changes: game settings (like the text speed option), save and load panels, menus and buttons — and choices, when the game draws them with their own hook.&#10;&#10;On: the game's other replaceable text threads are hooked too, and their text is translated once, saved, and shown in the game from then on, in every mode (Overlay too). A choice waits a moment for its translation the first time; a big menu doesn't (its labels are translated in the background and show translated the next time). It never shows up as dialogue.&#10;Works where the hook can replace text in the game (threads with “yes” under In-game on the Text hooks page). Text drawn as pictures can't be hooked.">
-                <div class="setting-text"><b>Hook static text</b><small>static text is text that isn't dialogue and never changes, like game settings, save panels and menus</small></div>
-                <label class="switch"><input type="checkbox" data-key="StaticText"><i></i></label>
               </div>
             </div>
           </div>
@@ -688,6 +755,8 @@
 <div class="toasts" id="toasts"></div>
 <div class="modal" id="modal" hidden></div>
 <div class="tooltip" id="tooltip"></div>
+<div class="word-pop" id="wordPop"></div>
+<div class="word-pop kind-pop" id="kindPop"></div>
 
 <script src="icons.js"></script>
 <script src="app.js"></script>

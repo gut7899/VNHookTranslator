@@ -3,6 +3,7 @@
 # Needs: Visual Studio or the VS Build Tools (for the Roslyn C# compiler). The text-hook binaries are in lib\luna;
 # pass -LunaDir to take them from a LunaTranslator_x64 install instead. The result runs on any Windows 10/11 PC
 # (.NET Framework 4.8 and the Edge WebView2 Runtime). -Zip also writes VNHookTranslator.zip next to the output folder.
+# The Learning page needs the UniDic dictionary: it is downloaded once into deps\unidic (46 MB) and shipped in unidic\.
 param(
     [string]$LunaDir = "",
     [string]$Out = "",
@@ -31,7 +32,7 @@ $sources = Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object {
 $refs = ('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll' | ForEach-Object { "-r:$fw\$_" }) +
         ('Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll' | ForEach-Object { "-r:$wv2\$_" })
 
-& $csc -nologo -noconfig -target:winexe -platform:x64 -optimize+ -langversion:latest -warn:4 -nowarn:1591 `
+& $csc -nologo -noconfig -target:winexe -platform:x64 -optimize+ -unsafe+ -langversion:latest -warn:4 -nowarn:1591 `
     "-out:$dist\VNHookTranslator.exe" "-win32manifest:$root\app.manifest" "-win32icon:$root\app.ico" "-resource:$root\app.ico,VNHook.app.ico" @refs @sources
 if ($LASTEXITCODE -ne 0) { throw "Compile failed" }
 
@@ -61,6 +62,35 @@ if ($LunaDir) {
 } else {
     Copy-Item (Join-Path $root 'lib\luna\*') $luna -Recurse -Force
 }
+# UniDic (a MeCab dictionary) for the Learning page: readings and word types, offline.
+$dic = Join-Path $root 'deps\unidic'
+$dicFiles = 'sys.dic', 'matrix.bin', 'char.bin', 'unk.dic', 'dicrc', 'COPYING', 'BSD'
+if (-not (Test-Path (Join-Path $dic 'sys.dic'))) {
+    $dl = Join-Path $root 'deps\download'
+    New-Item -ItemType Directory -Force $dl, $dic | Out-Null
+    $zipFile = Join-Path $dl 'unidic-mecab-2.1.2_bin.zip'
+    if (-not (Test-Path $zipFile)) {
+        Write-Host "Downloading UniDic 2.1.2 (46 MB)..."
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest 'https://clrd.ninjal.ac.jp/unidic_archive/cwj/2.1.2/unidic-mecab-2.1.2_bin.zip' -OutFile $zipFile -UseBasicParsing
+    }
+    $unz = Join-Path $dl 'unz'
+    if (Test-Path $unz) { Remove-Item $unz -Recurse -Force }
+    Expand-Archive $zipFile -DestinationPath $unz -Force
+    $inner = Get-ChildItem $unz -Recurse -Filter sys.dic | Select-Object -First 1
+    if (-not $inner) { throw "The UniDic download has no sys.dic" }
+    foreach ($f in $dicFiles) { Copy-Item (Join-Path $inner.DirectoryName $f) $dic -Force }
+    Remove-Item $unz -Recurse -Force
+}
+$dicOut = Join-Path $dist 'unidic'
+New-Item -ItemType Directory -Force $dicOut | Out-Null
+foreach ($f in $dicFiles) {
+    $src = Get-Item (Join-Path $dic $f)
+    $dst = Join-Path $dicOut $f
+    # 260 MB in all: copied only when it changed
+    if (-not (Test-Path $dst) -or (Get-Item $dst).Length -ne $src.Length) { Copy-Item $src.FullName $dst -Force }
+}
+
 Write-Host "Built $dist\VNHookTranslator.exe"
 
 if ($Zip) {
